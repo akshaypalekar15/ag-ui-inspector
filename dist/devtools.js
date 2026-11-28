@@ -1,0 +1,1 @@
+(()=>{"use strict";chrome.devtools.panels.create("AG-UI","","panel.html")})();

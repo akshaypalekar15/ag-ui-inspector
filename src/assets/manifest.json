@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "AG-UI Inspector",
+  "version": "0.1.0",
+  "description": "Inspect AG-UI protocol streams in Chrome DevTools.",
+  "minimum_chrome_version": "125",
+  "devtools_page": "devtools.html",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["debugger", "storage", "tabs"],
+  "host_permissions": ["<all_urls>"]
+}
