@@ -1,4 +1,5 @@
-import type { KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, PointerEvent } from "react";
 import type { CapturedRun } from "../../shared/types";
 import type { FamilyFilter } from "../filters";
 import DiagnosticsView from "./DiagnosticsView";
@@ -17,6 +18,20 @@ const TAB_LABELS: Record<DetailView, string> = {
   input: "Input",
   state: "State"
 };
+
+const DEFAULT_EVENTS_RATIO = 0.42;
+const MIN_EVENTS_WIDTH = 300;
+const MIN_EVENT_DETAIL_WIDTH = 320;
+const RESIZER_WIDTH = 6;
+const RESIZE_STEP = 24;
+
+function clampEventsWidth(width: number, layoutWidth: number): number {
+  const maxWidth = Math.max(
+    MIN_EVENTS_WIDTH,
+    layoutWidth - MIN_EVENT_DETAIL_WIDTH - RESIZER_WIDTH
+  );
+  return Math.min(maxWidth, Math.max(MIN_EVENTS_WIDTH, width));
+}
 
 export default function RunDetails({
   run,
@@ -41,6 +56,12 @@ export default function RunDetails({
   onSelectEvent: (id: string) => void;
   selectedEventHidden: boolean;
 }) {
+  const [eventsWidth, setEventsWidth] = useState<number | null>(null);
+  const eventsLayoutRef = useRef<HTMLDivElement | null>(null);
+  const eventsDragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(
+    null
+  );
+
   function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     const index = TAB_ORDER.indexOf(view);
     let next = index;
@@ -54,6 +75,78 @@ export default function RunDetails({
     event.preventDefault();
     onViewChange(TAB_ORDER[next]);
     document.getElementById(`tab-${TAB_ORDER[next]}`)?.focus();
+  }
+
+  useEffect(() => {
+    const element = eventsLayoutRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (width === undefined || width === 0) return;
+      setEventsWidth((current) => (current === null ? null : clampEventsWidth(current, width)));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  function maxEventsWidth(): number {
+    return Math.max(
+      MIN_EVENTS_WIDTH,
+      (eventsLayoutRef.current?.clientWidth ?? 0) - MIN_EVENT_DETAIL_WIDTH - RESIZER_WIDTH
+    );
+  }
+
+  function currentEventsWidth(): number {
+    const layoutWidth = eventsLayoutRef.current?.clientWidth ?? 0;
+    return eventsWidth ?? Math.round(layoutWidth * DEFAULT_EVENTS_RATIO);
+  }
+
+  function startEventsResize(event: PointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    eventsDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: clampEventsWidth(
+        currentEventsWidth(),
+        eventsLayoutRef.current?.clientWidth ?? 0
+      )
+    };
+  }
+
+  function updateEventsResize(event: PointerEvent<HTMLDivElement>): void {
+    const drag = eventsDragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    setEventsWidth(
+      clampEventsWidth(
+        drag.startWidth + event.clientX - drag.startX,
+        eventsLayoutRef.current?.clientWidth ?? 0
+      )
+    );
+  }
+
+  function stopEventsResize(event: PointerEvent<HTMLDivElement>): void {
+    if (eventsDragRef.current?.pointerId !== event.pointerId) return;
+    eventsDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function resizeEventsWithKeyboard(event: KeyboardEvent<HTMLDivElement>): void {
+    const step = event.shiftKey ? RESIZE_STEP * 4 : RESIZE_STEP;
+    let next = currentEventsWidth();
+
+    if (event.key === "ArrowLeft") next = currentEventsWidth() - step;
+    else if (event.key === "ArrowRight") next = currentEventsWidth() + step;
+    else if (event.key === "Home") next = MIN_EVENTS_WIDTH;
+    else if (event.key === "End") next = maxEventsWidth();
+    else return;
+
+    event.preventDefault();
+    setEventsWidth(clampEventsWidth(next, eventsLayoutRef.current?.clientWidth ?? 0));
   }
 
   const selectedEvent = run.events.find((event) => event.id === selectedEventId) ?? null;
@@ -82,10 +175,17 @@ export default function RunDetails({
 
       <div
         className="events-layout"
+        ref={eventsLayoutRef}
         role="tabpanel"
         id="panel-events"
         aria-labelledby="tab-events"
         hidden={view !== "events"}
+        style={{
+          gridTemplateColumns:
+            eventsWidth === null
+              ? `minmax(${MIN_EVENTS_WIDTH}px, ${DEFAULT_EVENTS_RATIO * 100}%) ${RESIZER_WIDTH}px minmax(0, 1fr)`
+              : `${eventsWidth}px ${RESIZER_WIDTH}px minmax(0, 1fr)`
+        }}
       >
         <EventTable
           runId={run.id}
@@ -97,6 +197,21 @@ export default function RunDetails({
           onFamilyChange={onFamilyChange}
           selectedId={selectedEventId}
           onSelect={onSelectEvent}
+        />
+        <div
+          className="pane-resizer"
+          role="separator"
+          aria-label="Resize event table"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_EVENTS_WIDTH}
+          aria-valuemax={maxEventsWidth()}
+          aria-valuenow={Math.round(currentEventsWidth())}
+          tabIndex={0}
+          onPointerDown={startEventsResize}
+          onPointerMove={updateEventsResize}
+          onPointerUp={stopEventsResize}
+          onPointerCancel={stopEventsResize}
+          onKeyDown={resizeEventsWithKeyboard}
         />
         <div className="event-detail">
           <EventDetail event={selectedEvent} hidden={selectedEventHidden} />

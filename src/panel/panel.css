@@ -141,7 +141,7 @@ select:focus-visible {
 
 .workspace {
   display: grid;
-  grid-template-columns: 310px 1fr;
+  grid-template-columns: 310px 6px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -149,9 +149,38 @@ select:focus-visible {
 .runs-pane {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  border-right: 1px solid #2b2f38;
   background: #191c22;
+}
+
+.pane-resizer {
+  position: relative;
+  background: #1c1f26;
+  border-right: 1px solid #2b2f38;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+}
+
+.pane-resizer:hover::after,
+.pane-resizer:focus-visible::after,
+.pane-resizer:active::after {
+  background: #6d8dff;
+}
+
+.pane-resizer:focus-visible {
+  outline: 2px solid #7c9cff;
+  outline-offset: -1px;
 }
 
 .pane-heading,
@@ -317,7 +346,7 @@ select:focus-visible {
 
 .events-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 42%) 1fr;
+  grid-template-columns: minmax(300px, 42%) 6px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -327,6 +356,7 @@ select:focus-visible {
 .diagnostics-view,
 .input-view {
   overflow: auto;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -334,7 +364,6 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-right: 1px solid #2b2f38;
 }
 
 .event-filters {

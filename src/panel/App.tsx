@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent, PointerEvent } from "react";
 import { generateMswHandler, generatePlaywrightMock } from "../lib/codegen";
 import type { CapturedRun, InspectorState } from "../shared/types";
 import RunDetails, { type DetailView } from "./components/RunDetails";
@@ -6,6 +7,20 @@ import RunList from "./components/RunList";
 import { filterEvents } from "./components/EventTable";
 import type { FamilyFilter } from "./filters";
 import { useInspectorPort } from "./hooks/useInspectorPort";
+
+const DEFAULT_RUNS_WIDTH = 310;
+const MIN_RUNS_WIDTH = 220;
+const MIN_DETAIL_WIDTH = 360;
+const RESIZER_WIDTH = 6;
+const RESIZE_STEP = 24;
+
+function clampRunsWidth(width: number, workspaceWidth: number): number {
+  const maxWidth = Math.max(
+    MIN_RUNS_WIDTH,
+    workspaceWidth - MIN_DETAIL_WIDTH - RESIZER_WIDTH
+  );
+  return Math.min(maxWidth, Math.max(MIN_RUNS_WIDTH, width));
+}
 
 export default function App() {
   const { state, connected, notice, notify, send, dismissNotice } = useInspectorPort();
@@ -15,6 +30,9 @@ export default function App() {
   const [family, setFamily] = useState<FamilyFilter>("all");
   const [view, setView] = useState<DetailView>("events");
   const [includeRawFrames, setIncludeRawFrames] = useState(false);
+  const [runsWidth, setRunsWidth] = useState(DEFAULT_RUNS_WIDTH);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
 
   const selectedRun = useMemo(() => {
     return state.runs.find((run) => run.id === selectedRunId) ?? state.runs[0] ?? null;
@@ -40,6 +58,73 @@ export default function App() {
       (event) => event.id === selectedEventId
     );
   }, [family, query, selectedEventId, selectedRun]);
+
+  useEffect(() => {
+    const element = workspaceRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (width !== undefined) {
+        setRunsWidth((current) => clampRunsWidth(current, width));
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  function maxRunsWidth(): number {
+    return Math.max(
+      MIN_RUNS_WIDTH,
+      (workspaceRef.current?.clientWidth ?? MIN_RUNS_WIDTH + MIN_DETAIL_WIDTH + RESIZER_WIDTH) -
+        MIN_DETAIL_WIDTH -
+        RESIZER_WIDTH
+    );
+  }
+
+  function startResize(event: PointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: runsWidth
+    };
+  }
+
+  function updateResize(event: PointerEvent<HTMLDivElement>): void {
+    const drag = dragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    setRunsWidth(
+      clampRunsWidth(
+        drag.startWidth + event.clientX - drag.startX,
+        workspaceRef.current?.clientWidth ?? 0
+      )
+    );
+  }
+
+  function stopResize(event: PointerEvent<HTMLDivElement>): void {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function resizeWithKeyboard(event: KeyboardEvent<HTMLDivElement>): void {
+    const step = event.shiftKey ? RESIZE_STEP * 4 : RESIZE_STEP;
+    let next = runsWidth;
+
+    if (event.key === "ArrowLeft") next = runsWidth - step;
+    else if (event.key === "ArrowRight") next = runsWidth + step;
+    else if (event.key === "Home") next = MIN_RUNS_WIDTH;
+    else if (event.key === "End") next = maxRunsWidth();
+    else return;
+
+    event.preventDefault();
+    setRunsWidth(clampRunsWidth(next, workspaceRef.current?.clientWidth ?? 0));
+  }
 
   async function copyCode(
     generator: (run: CapturedRun) => string,
@@ -139,11 +224,30 @@ export default function App() {
         </div>
       )}
 
-      <div className="workspace">
+      <div
+        className="workspace"
+        ref={workspaceRef}
+        style={{ gridTemplateColumns: `${runsWidth}px ${RESIZER_WIDTH}px minmax(0, 1fr)` }}
+      >
         <RunList
           runs={state.runs}
           selectedId={selectedRun?.id ?? null}
           onSelect={setSelectedRunId}
+        />
+        <div
+          className="pane-resizer"
+          role="separator"
+          aria-label="Resize runs panel"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_RUNS_WIDTH}
+          aria-valuemax={maxRunsWidth()}
+          aria-valuenow={runsWidth}
+          tabIndex={0}
+          onPointerDown={startResize}
+          onPointerMove={updateResize}
+          onPointerUp={stopResize}
+          onPointerCancel={stopResize}
+          onKeyDown={resizeWithKeyboard}
         />
         <main className="detail-pane">
           {!selectedRun ? (
