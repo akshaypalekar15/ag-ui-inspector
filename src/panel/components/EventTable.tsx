@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { eventFamily, eventSummary, isChunkContentEvent } from "../../lib/agui";
+import { eventSummary, isChunkContentEvent } from "../../lib/agui";
 import type { CapturedEvent } from "../../shared/types";
 import EventList, { type EventListRow } from "../EventList";
-import type { FamilyFilter } from "../filters";
+import { badgeFamily, type FamilyFilter } from "../filters";
 
 const FAMILIES: FamilyFilter[] = [
   "all",
@@ -14,6 +14,7 @@ const FAMILIES: FamilyFilter[] = [
   "activity",
   "subagent",
   "passthrough",
+  "error",
   "unknown"
 ];
 
@@ -24,7 +25,7 @@ export function filterEvents(
 ): CapturedEvent[] {
   const needle = query.trim().toLowerCase();
   return events.filter((item) => {
-    if (family !== "all" && eventFamily(item.event.type) !== family) return false;
+    if (family !== "all" && badgeFamily(item.event) !== family) return false;
     if (!needle) return true;
 
     const haystack = [item.event.type, eventSummary(item.event), item.rawFrame, item.requestId]

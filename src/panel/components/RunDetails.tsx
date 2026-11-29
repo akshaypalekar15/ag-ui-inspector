@@ -6,6 +6,7 @@ import DiagnosticsView from "./DiagnosticsView";
 import EventDetail from "./EventDetail";
 import EventTable from "./EventTable";
 import RunInputView from "./RunInputView";
+import RunSummaryStrip from "./RunSummaryStrip";
 import StateInspector from "./StateInspector";
 
 export type DetailView = "events" | "diagnostics" | "input" | "state";
@@ -153,6 +154,7 @@ export default function RunDetails({
 
   return (
     <>
+      <RunSummaryStrip run={run} />
       <div className="toolbar">
         <div className="tabs" role="tablist" aria-label="Run details" onKeyDown={handleTabKeyDown}>
           {TAB_ORDER.map((item) => (
