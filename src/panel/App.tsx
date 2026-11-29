@@ -2,17 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { generateMswHandler, generatePlaywrightMock } from "../lib/codegen";
 import type { CapturedRun, InspectorState } from "../shared/types";
+import EmptyState from "./components/EmptyState";
 import RunDetails, { type DetailView } from "./components/RunDetails";
 import RunList from "./components/RunList";
 import { filterEvents } from "./components/EventTable";
 import type { FamilyFilter } from "./filters";
 import { useInspectorPort } from "./hooks/useInspectorPort";
+import { SAMPLE_RUN } from "./sampleRun";
 
 const DEFAULT_RUNS_WIDTH = 310;
 const MIN_RUNS_WIDTH = 220;
 const MIN_DETAIL_WIDTH = 360;
 const RESIZER_WIDTH = 6;
 const RESIZE_STEP = 24;
+const COPY_CONFIRMATION_MS = 1500;
 
 function clampRunsWidth(width: number, workspaceWidth: number): number {
   const maxWidth = Math.max(
@@ -30,18 +33,29 @@ export default function App() {
   const [family, setFamily] = useState<FamilyFilter>("all");
   const [view, setView] = useState<DetailView>("events");
   const [includeRawFrames, setIncludeRawFrames] = useState(false);
+  const [sampleLoaded, setSampleLoaded] = useState(false);
+  const [copiedAction, setCopiedAction] = useState<string | null>(null);
   const [runsWidth, setRunsWidth] = useState(DEFAULT_RUNS_WIDTH);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  const sampleActive = sampleLoaded && state.runs.length === 0;
+  const runs = useMemo(
+    () => (sampleActive ? [SAMPLE_RUN] : state.runs),
+    [sampleActive, state.runs]
+  );
+  const totalEventsShown = sampleActive ? SAMPLE_RUN.events.length : state.totalEvents;
+  const droppedEventsShown = sampleActive ? 0 : state.droppedEvents;
 
   const selectedRun = useMemo(() => {
-    return state.runs.find((run) => run.id === selectedRunId) ?? state.runs[0] ?? null;
-  }, [state.runs, selectedRunId]);
+    return runs.find((run) => run.id === selectedRunId) ?? runs[0] ?? null;
+  }, [runs, selectedRunId]);
 
   useEffect(() => {
-    if (selectedRunId && state.runs.some((run) => run.id === selectedRunId)) return;
+    if (selectedRunId && runs.some((run) => run.id === selectedRunId)) return;
     setSelectedRunId(selectedRun?.id ?? null);
-  }, [selectedRun, selectedRunId, state.runs]);
+  }, [runs, selectedRunId, selectedRun]);
 
   useEffect(() => {
     if (!selectedRun) {
@@ -126,36 +140,85 @@ export default function App() {
     setRunsWidth(clampRunsWidth(next, workspaceRef.current?.clientWidth ?? 0));
   }
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  function flashConfirmation(action: string): void {
+    setCopiedAction(action);
+    if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = self.setTimeout(() => {
+      setCopiedAction(null);
+      copyTimerRef.current = undefined;
+    }, COPY_CONFIRMATION_MS);
+  }
+
+  function confirmationLabel(action: string, label: string): string {
+    return copiedAction === action ? "Copied!" : label;
+  }
+
+  function buildExportable(): InspectorState {
+    return {
+      ...state,
+      runs: runs.map((run) =>
+        includeRawFrames
+          ? run
+          : {
+              ...run,
+              events: run.events.map((event) => ({ ...event, rawFrame: "[redacted]" }))
+            }
+      ),
+      totalEvents: totalEventsShown,
+      droppedEvents: droppedEventsShown
+    };
+  }
+
   async function copyCode(
     generator: (run: CapturedRun) => string,
-    label: string
+    label: string,
+    action: string
   ): Promise<void> {
     if (!selectedRun) return;
     try {
       await navigator.clipboard.writeText(generator(selectedRun));
+      flashConfirmation(action);
       notify(`${label} copied to clipboard.`);
     } catch {
       notify("Clipboard unavailable; copy failed.");
     }
   }
 
+  async function copyJson(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(buildExportable(), null, 2));
+      flashConfirmation("copy-json");
+      notify("Inspector JSON copied to clipboard.");
+    } catch {
+      notify("Clipboard unavailable; copy failed.");
+    }
+  }
+
   function exportState(): void {
-    const exportable: InspectorState = includeRawFrames
-      ? state
-      : {
-          ...state,
-          runs: state.runs.map((run) => ({
-            ...run,
-            events: run.events.map((event) => ({ ...event, rawFrame: "[redacted]" }))
-          }))
-        };
-    const blob = new Blob([JSON.stringify(exportable, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(buildExportable(), null, 2)], {
+      type: "application/json"
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = `ag-ui-inspector-${Date.now()}.json`;
     link.click();
     URL.revokeObjectURL(url);
+    flashConfirmation("export");
+  }
+
+  function loadSample(): void {
+    setSampleLoaded(true);
+    setSelectedRunId(SAMPLE_RUN.id);
+    setSelectedEventId(SAMPLE_RUN.events[0]?.id ?? null);
+    setView("events");
+    notify("Sample run loaded into local panel state.");
   }
 
   const statusText = !connected ? "Reconnecting" : state.attached ? "Capturing" : "Not attached";
@@ -189,7 +252,10 @@ export default function App() {
           </button>
           <button
             disabled={!connected || state.tabId === null}
-            onClick={() => state.tabId && send({ type: "clear", tabId: state.tabId })}
+            onClick={() => {
+              setSampleLoaded(false);
+              if (state.tabId !== null) send({ type: "clear", tabId: state.tabId });
+            }}
           >
             Clear
           </button>
@@ -202,18 +268,32 @@ export default function App() {
             Include raw frames
           </label>
           <button
+            className={copiedAction === "playwright" ? "confirmed" : undefined}
             disabled={!selectedRun}
-            onClick={() => void copyCode(generatePlaywrightMock, "Playwright mock")}
+            onClick={() => void copyCode(generatePlaywrightMock, "Playwright mock", "playwright")}
           >
-            Copy as Playwright Mock
+            {confirmationLabel("playwright", "Copy as Playwright Mock")}
           </button>
           <button
+            className={copiedAction === "msw" ? "confirmed" : undefined}
             disabled={!selectedRun}
-            onClick={() => void copyCode(generateMswHandler, "MSW handler")}
+            onClick={() => void copyCode(generateMswHandler, "MSW handler", "msw")}
           >
-            Copy as MSW Handler
+            {confirmationLabel("msw", "Copy as MSW Handler")}
           </button>
-          <button onClick={exportState}>Export</button>
+          <button
+            className={copiedAction === "copy-json" ? "confirmed" : undefined}
+            disabled={!selectedRun}
+            onClick={() => void copyJson()}
+          >
+            {confirmationLabel("copy-json", "Copy JSON")}
+          </button>
+          <button
+            className={copiedAction === "export" ? "confirmed" : undefined}
+            onClick={exportState}
+          >
+            {copiedAction === "export" ? "Exported!" : "Export"}
+          </button>
         </div>
       </header>
 
@@ -229,11 +309,7 @@ export default function App() {
         ref={workspaceRef}
         style={{ gridTemplateColumns: `${runsWidth}px ${RESIZER_WIDTH}px minmax(0, 1fr)` }}
       >
-        <RunList
-          runs={state.runs}
-          selectedId={selectedRun?.id ?? null}
-          onSelect={setSelectedRunId}
-        />
+        <RunList runs={runs} selectedId={selectedRun?.id ?? null} onSelect={setSelectedRunId} />
         <div
           className="pane-resizer"
           role="separator"
@@ -251,7 +327,13 @@ export default function App() {
         />
         <main className="detail-pane">
           {!selectedRun ? (
-            <div className="empty large">Select a captured run to inspect its stream.</div>
+            <EmptyState
+              canAttach={connected && state.tabId !== null}
+              onAttach={() => {
+                if (state.tabId !== null) send({ type: "attach", tabId: state.tabId });
+              }}
+              onLoadSample={loadSample}
+            />
           ) : (
             <RunDetails
               run={selectedRun}
@@ -270,9 +352,9 @@ export default function App() {
       </div>
 
       <footer className="footer">
-        <span>{state.totalEvents} events captured</span>
-        <span>{state.droppedEvents} dropped</span>
-        <span>{state.runs.length} runs</span>
+        <span>{totalEventsShown} events captured</span>
+        <span>{droppedEventsShown} dropped</span>
+        <span>{runs.length} runs</span>
       </footer>
     </div>
   );

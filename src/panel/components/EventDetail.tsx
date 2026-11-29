@@ -1,5 +1,6 @@
 import type { CapturedEvent } from "../../shared/types";
 import { formatTime } from "../format";
+import { badgeFamily } from "../filters";
 import JsonBlock from "./JsonBlock";
 
 export default function EventDetail({
@@ -16,6 +17,9 @@ export default function EventDetail({
       <div className="detail-heading">
         <div>
           <strong>{event.event.type}</strong>
+          <span className={`event-family family-${badgeFamily(event.event)}`}>
+            {badgeFamily(event.event)}
+          </span>
           <span>Event #{event.seq}</span>
           {hidden && <span className="selection-hidden">hidden by filter</span>}
         </div>
