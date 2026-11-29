@@ -26,3 +26,4 @@ You are working on **AG-UI Inspector**, a Manifest V3 Chrome DevTools extension 
 2. **Preserve Redaction:** Never bypass `src/shared/redaction.ts` when storing or exporting request headers, URLs, or `RunAgentInput`.
 3. **Keep `src/lib/` Pure:** Keep `sse.ts`, `agui.ts`, and any new helpers (like `codegen.ts`) free of `chrome.*` APIs so they remain easily unit-testable.
 4. **No Unrequested Refactors:** Make targeted, minimal changes that keep `dist/` loadable in `chrome://extensions`.
+5. **Branch Before Push:** Always `git fetch origin`, create a new branch from latest `origin/main`, commit there, and push that branch. Do not push directly to `main` unless explicitly requested.
