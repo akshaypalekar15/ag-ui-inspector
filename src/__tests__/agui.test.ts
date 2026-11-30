@@ -26,6 +26,13 @@ describe("AG-UI helpers", () => {
     expect(isTerminalEvent({ type: "RUN_ERROR" })).toBe(true);
     expect(isTerminalEvent({ type: "STEP_FINISHED" })).toBe(false);
     expect(eventSummary({ type: "TEXT_MESSAGE_CONTENT", delta: "hello" })).toBe("hello");
+    expect(
+      eventSummary({
+        type: "TOOL_CALL_START",
+        toolCallId: "call-42",
+        toolCallName: "get_weather"
+      })
+    ).toBe("get_weather");
   });
 
   it("validates lifecycle fields and unknown types", () => {

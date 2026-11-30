@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { eventSummary, isChunkContentEvent } from "../../lib/agui";
+import { buildEventTree, flattenEventTree } from "../../lib/eventTree";
 import type { CapturedEvent } from "../../shared/types";
 import EventList, { type EventListRow } from "../EventList";
 import { badgeFamily, type FamilyFilter } from "../filters";
+
+type EventViewMode = "flat" | "tree";
 
 const FAMILIES: FamilyFilter[] = [
   "all",
@@ -58,9 +61,12 @@ export default function EventTable({
 }) {
   const [collapseChunks, setCollapseChunks] = useState(true);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [viewMode, setViewMode] = useState<EventViewMode>("flat");
+  const [collapsedNodes, setCollapsedNodes] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setExpandedGroups(new Set());
+    setCollapsedNodes(new Set());
   }, [runId]);
 
   const filtered = useMemo(() => filterEvents(events, query, family), [events, query, family]);
@@ -123,6 +129,54 @@ export default function EventTable({
     return output;
   }, [collapseChunks, expandedGroups, filtered]);
 
+  const { treeEvents, chunkCounts } = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!collapseChunks) return { treeEvents: filtered, chunkCounts: counts };
+
+    const output: CapturedEvent[] = [];
+    let index = 0;
+    while (index < filtered.length) {
+      const event = filtered[index];
+      const messageId = event.event.messageId;
+      if (isChunkContentEvent(event.event) && typeof messageId === "string") {
+        let end = index + 1;
+        while (
+          end < filtered.length &&
+          isChunkContentEvent(filtered[end].event) &&
+          filtered[end].event.messageId === messageId
+        ) {
+          end += 1;
+        }
+        if (end - index > 1) counts.set(event.id, end - index);
+        output.push(event);
+        index = end;
+        continue;
+      }
+      output.push(event);
+      index += 1;
+    }
+    return { treeEvents: output, chunkCounts: counts };
+  }, [collapseChunks, filtered]);
+
+  const treeRows = useMemo<EventListRow[]>(() => {
+    const roots = buildEventTree(treeEvents);
+    return flattenEventTree(roots, collapsedNodes, (event) => event.id).map((row) => ({
+      kind: "tree" as const,
+      ...row,
+      chunkCount: chunkCounts.get(row.id),
+      onToggle: () => {
+        setCollapsedNodes((previous) => {
+          const next = new Set(previous);
+          if (next.has(row.id)) next.delete(row.id);
+          else next.add(row.id);
+          return next;
+        });
+      }
+    }));
+  }, [chunkCounts, collapsedNodes, treeEvents]);
+
+  const renderedRows = viewMode === "tree" ? treeRows : rows;
+
   return (
     <div className="event-list">
       <div className="event-filters">
@@ -143,6 +197,19 @@ export default function EventTable({
             </option>
           ))}
         </select>
+        <div className="view-toggle" role="group" aria-label="Event view mode">
+          {(["flat", "tree"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={viewMode === mode}
+              className={viewMode === mode ? "active" : undefined}
+              onClick={() => setViewMode(mode)}
+            >
+              {mode === "flat" ? "Flat" : "Tree"}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="list-heading">
         <span>{filtered.length} events</span>
@@ -161,7 +228,7 @@ export default function EventTable({
       ) : (
         <EventList
           key={runId}
-          rows={rows}
+          rows={renderedRows}
           selectedId={selectedId}
           onSelect={onSelect}
         />
