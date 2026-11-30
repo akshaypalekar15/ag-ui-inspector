@@ -629,6 +629,33 @@ select:focus-visible,
   text-transform: capitalize;
 }
 
+.view-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-runs);
+  white-space: nowrap;
+}
+
+.view-toggle button {
+  padding: 3px 9px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.view-toggle button.active {
+  border-color: var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
 .collapse-toggle {
   display: inline-flex;
   align-items: center;
@@ -690,6 +717,74 @@ select:focus-visible,
 
 .event-row.group-row {
   background: var(--bg-surface);
+}
+
+.event-scroller.tree-mode .event-row {
+  grid-template-columns: minmax(92px, 116px) 74px minmax(120px, 1fr) minmax(80px, 1.1fr);
+}
+
+.tree-cell {
+  display: flex;
+  overflow: hidden;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tree-indent {
+  flex: 0 0 auto;
+  align-self: stretch;
+  background: repeating-linear-gradient(
+    to right,
+    var(--border-subtle) 0 1px,
+    transparent 1px 16px
+  );
+}
+
+.tree-chevron {
+  flex: 0 0 14px;
+  color: var(--accent);
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+.tree-chevron.placeholder {
+  cursor: default;
+}
+
+.tree-count {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-badge);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-duration {
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-badge);
+  color: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chunk-count {
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-badge);
+  color: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .event-caret {
@@ -774,8 +869,17 @@ select:focus-visible,
 }
 
 .event-type {
+  display: flex;
   overflow: hidden;
+  align-items: center;
+  min-width: 0;
   font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.event-type-label {
+  overflow: hidden;
+  min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -262,6 +262,11 @@ export function validateStatefulEvent(
 }
 
 export function eventSummary(event: AgUiEvent): string {
+  if (event.type === "TOOL_CALL_START") {
+    const name = event.toolCallName;
+    if (typeof name === "string" && name.length > 0) return name;
+  }
+
   const fields = [
     "messageId",
     "toolCallId",

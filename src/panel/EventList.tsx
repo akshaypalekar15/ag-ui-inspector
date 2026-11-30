@@ -1,8 +1,10 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { eventSummary } from "../lib/agui";
+import type { VisibleTreeRow } from "../lib/eventTree";
 import type { CapturedEvent } from "../shared/types";
 import { badgeFamily } from "./filters";
+import { formatDurationMs } from "./format";
 
 const ROW_HEIGHT = 29;
 const OVERSCAN = 6;
@@ -16,7 +18,14 @@ export type EventListRow =
       count: number;
       expanded: boolean;
       onToggle: () => void;
-    };
+    }
+  | (VisibleTreeRow & { kind: "tree"; onToggle: () => void; chunkCount?: number });
+
+type NavigableRow = Extract<EventListRow, { kind: "event" | "tree" }>;
+
+function isNavigable(row: EventListRow): row is NavigableRow {
+  return row.kind === "event" || row.kind === "tree";
+}
 
 const EventRow = memo(function EventRow({
   event,
@@ -41,7 +50,7 @@ const EventRow = memo(function EventRow({
         {badgeFamily(event.event)}
       </span>
       <span className="event-type" title={event.event.type}>
-        {event.event.type}
+        <span className="event-type-label">{event.event.type}</span>
       </span>
       <span className="event-summary" title={eventSummary(event.event)}>
         {eventSummary(event.event)}
@@ -76,13 +85,84 @@ const GroupRow = memo(function GroupRow({
         {badgeFamily(row.event.event)}
       </span>
       <span className="event-type" title={`${row.event.event.type} ×${row.count}`}>
-        {row.event.event.type} ×{row.count}
+        <span className="event-type-label">{row.event.event.type}</span>
+        <span className="chunk-count">×{row.count}</span>
       </span>
       <span
         className="event-summary"
         title={typeof messageId === "string" ? messageId : "group"}
       >
         {typeof messageId === "string" ? messageId : "group"}
+      </span>
+    </button>
+  );
+});
+
+const TreeRow = memo(function TreeRow({
+  row,
+  selected,
+  onSelect
+}: {
+  row: Extract<EventListRow, { kind: "tree" }>;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      aria-expanded={row.hasChildren ? !row.collapsed : undefined}
+      className={`event-row tree-row ${selected ? "selected" : ""}`}
+      style={{ height: ROW_HEIGHT }}
+      onClick={() => onSelect(row.id)}
+    >
+      <span className="tree-cell">
+        <span
+          className="tree-indent"
+          style={{ width: row.depth * 16 }}
+          aria-hidden="true"
+        />
+        {row.hasChildren ? (
+          <span
+            className="tree-chevron"
+            aria-hidden="true"
+            onClick={(event) => {
+              event.stopPropagation();
+              row.onToggle();
+            }}
+          >
+            {row.collapsed ? "▸" : "▾"}
+          </span>
+        ) : (
+          <span className="tree-chevron placeholder" aria-hidden="true" />
+        )}
+        <span className="event-seq">{row.event.seq}</span>
+        {row.collapsed && (
+          <span className="tree-count" title={`${row.descendantCount} hidden descendants`}>
+            +{row.descendantCount}
+          </span>
+        )}
+      </span>
+      <span className={`event-family family-${badgeFamily(row.event.event)}`}>
+        {badgeFamily(row.event.event)}
+      </span>
+      <span className="event-type" title={row.event.event.type}>
+        <span className="event-type-label">{row.event.event.type}</span>
+        {row.chunkCount !== undefined && row.chunkCount > 1 && (
+          <span className="chunk-count" title={`${row.chunkCount} collapsed chunks`}>
+            ×{row.chunkCount}
+          </span>
+        )}
+        {row.durationMs !== null && (
+          <span className="tree-duration">{formatDurationMs(row.durationMs)}</span>
+        )}
+      </span>
+      <span
+        className="event-summary"
+        title={eventSummary(row.event.event)}
+      >
+        {eventSummary(row.event.event)}
       </span>
     </button>
   );
@@ -116,9 +196,7 @@ export default function EventList({
 
   useEffect(() => {
     const element = scrollerRef.current;
-    const index = rows.findIndex(
-      (row) => row.kind === "event" && row.id === selectedId
-    );
+    const index = rows.findIndex((row) => isNavigable(row) && row.id === selectedId);
     if (!element || index < 0) return;
 
     const top = index * ROW_HEIGHT;
@@ -137,29 +215,55 @@ export default function EventList({
   }, []);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const navigable = rows.filter(isNavigable);
+    if (navigable.length === 0) return;
 
-    const eventIds = rows
-      .filter((row) => row.kind === "event")
-      .map((row) => row.id);
-    if (eventIds.length === 0) return;
+    const currentId = selectedId ?? "";
+    const currentIndex = navigable.findIndex((row) => row.id === currentId);
 
-    event.preventDefault();
-    const current = eventIds.indexOf(selectedId ?? "");
-    const next =
-      event.key === "ArrowDown"
-        ? Math.min(eventIds.length - 1, current + 1)
-        : Math.max(0, current <= 0 ? 0 : current - 1);
-    onSelect(eventIds[next]);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next =
+        event.key === "ArrowDown"
+          ? Math.min(navigable.length - 1, currentIndex + 1)
+          : Math.max(0, currentIndex <= 0 ? 0 : currentIndex - 1);
+      onSelect(navigable[next].id);
+      return;
+    }
+
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+
+    const current = navigable.find((row) => row.id === currentId);
+    if (current === undefined || current.kind !== "tree") return;
+
+    if (event.key === "ArrowRight" && current.hasChildren && current.collapsed) {
+      event.preventDefault();
+      current.onToggle();
+      return;
+    }
+
+    if (event.key !== "ArrowLeft") return;
+
+    if (current.hasChildren && !current.collapsed) {
+      event.preventDefault();
+      current.onToggle();
+      return;
+    }
+
+    if (current.parentId !== null) {
+      event.preventDefault();
+      onSelect(current.parentId);
+    }
   }
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const end = Math.min(rows.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN);
   const visible = rows.slice(start, end);
+  const treeMode = rows.some((row) => row.kind === "tree");
 
   return (
     <div
-      className="event-scroller"
+      className={`event-scroller ${treeMode ? "tree-mode" : ""}`}
       ref={scrollerRef}
       role="listbox"
       aria-label="Captured events"
@@ -168,18 +272,29 @@ export default function EventList({
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
       <div aria-hidden="true" style={{ height: start * ROW_HEIGHT }} />
-      {visible.map((row) =>
-        row.kind === "event" ? (
-          <EventRow
-            key={row.id}
-            event={row.event}
-            selected={row.id === selectedId}
-            onSelect={onSelect}
-          />
-        ) : (
-          <GroupRow key={row.id} row={row} onSelect={onSelect} />
-        )
-      )}
+      {visible.map((row) => {
+        if (row.kind === "tree") {
+          return (
+            <TreeRow
+              key={row.id}
+              row={row}
+              selected={row.id === selectedId}
+              onSelect={onSelect}
+            />
+          );
+        }
+        if (row.kind === "event") {
+          return (
+            <EventRow
+              key={row.id}
+              event={row.event}
+              selected={row.id === selectedId}
+              onSelect={onSelect}
+            />
+          );
+        }
+        return <GroupRow key={row.id} row={row} onSelect={onSelect} />;
+      })}
       <div aria-hidden="true" style={{ height: (rows.length - end) * ROW_HEIGHT }} />
     </div>
   );
