@@ -5,16 +5,18 @@ import type { FamilyFilter } from "../filters";
 import DiagnosticsView from "./DiagnosticsView";
 import EventDetail from "./EventDetail";
 import EventTable from "./EventTable";
+import MessagesView from "./MessagesView";
 import RunInputView from "./RunInputView";
 import RunSummaryStrip from "./RunSummaryStrip";
 import StateInspector from "./StateInspector";
 
-export type DetailView = "events" | "diagnostics" | "input" | "state";
+export type DetailView = "events" | "messages" | "diagnostics" | "input" | "state";
 
-const TAB_ORDER: DetailView[] = ["events", "diagnostics", "input", "state"];
+const TAB_ORDER: DetailView[] = ["events", "messages", "diagnostics", "input", "state"];
 
 const TAB_LABELS: Record<DetailView, string> = {
   events: "Events",
+  messages: "Messages",
   diagnostics: "Diagnostics",
   input: "Input",
   state: "State"
@@ -152,6 +154,13 @@ export default function RunDetails({
 
   const selectedEvent = run.events.find((event) => event.id === selectedEventId) ?? null;
 
+  function jumpToEvent(eventId: string): void {
+    onQueryChange("");
+    onFamilyChange("all");
+    onSelectEvent(eventId);
+    onViewChange("events");
+  }
+
   return (
     <>
       <RunSummaryStrip run={run} />
@@ -218,6 +227,16 @@ export default function RunDetails({
         <div className="event-detail">
           <EventDetail event={selectedEvent} hidden={selectedEventHidden} />
         </div>
+      </div>
+
+      <div
+        className="messages-view"
+        role="tabpanel"
+        id="panel-messages"
+        aria-labelledby="tab-messages"
+        hidden={view !== "messages"}
+      >
+        <MessagesView key={run.id} run={run} onJumpToEvent={jumpToEvent} />
       </div>
 
       <div
