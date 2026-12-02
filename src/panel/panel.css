@@ -208,6 +208,7 @@ select:focus-visible,
 .runs-list,
 .event-scroller,
 .event-detail,
+.messages-view,
 .diagnostics-view,
 .input-view,
 .state-panel,
@@ -1085,6 +1086,324 @@ select:focus-visible,
   flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
+}
+
+.messages-view {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 16px;
+}
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.transcript-card {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.transcript-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.transcript-card-title {
+  font-weight: 650;
+}
+
+.transcript-role {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.transcript-role.role-user {
+  border-color: var(--family-lifecycle-border);
+  color: var(--family-lifecycle-fg);
+  background: var(--family-lifecycle-bg);
+}
+
+.transcript-role.role-system {
+  border-color: var(--family-passthrough-border);
+  color: var(--family-passthrough-fg);
+  background: var(--family-passthrough-bg);
+}
+
+.transcript-role.role-developer {
+  border-color: var(--family-state-border);
+  color: var(--family-state-fg);
+  background: var(--family-state-bg);
+}
+
+.transcript-role.role-assistant {
+  border-color: var(--family-text-border);
+  color: var(--family-text-fg);
+  background: var(--family-text-bg);
+}
+
+.transcript-role.role-tool {
+  border-color: var(--family-tool-border);
+  color: var(--family-tool-fg);
+  background: var(--family-tool-bg);
+}
+
+.transcript-role.role-other {
+  border-color: var(--family-passthrough-border);
+  color: var(--family-passthrough-fg);
+  background: var(--family-passthrough-bg);
+}
+
+.transcript-input {
+  border-left-width: 3px;
+}
+
+.transcript-input.role-user {
+  border-left-color: var(--accent);
+}
+
+.transcript-input.role-system,
+.transcript-input.role-developer {
+  border-left-color: var(--text-faint);
+}
+
+.transcript-input.role-assistant {
+  border-left-color: var(--family-text-fg);
+}
+
+.transcript-input.role-tool {
+  border-left-color: var(--family-tool-fg);
+}
+
+.transcript-input.role-other {
+  border-left-color: var(--border-strong);
+}
+
+.transcript-text {
+  margin: 8px 0 0;
+  line-height: 1.55;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.transcript-reasoning-text {
+  color: var(--text-muted);
+}
+
+.transcript-faint {
+  color: var(--text-faint);
+}
+
+.transcript-mono {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.transcript-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--bg-badge);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.transcript-pill.args-valid-json {
+  border-color: var(--family-text-border);
+  color: var(--family-text-fg);
+  background: var(--family-text-bg);
+}
+
+.transcript-pill.args-invalid-json {
+  border-color: var(--family-error-border);
+  color: var(--family-error-fg);
+  background: var(--family-error-bg);
+}
+
+.transcript-pill.args-streaming {
+  border-color: var(--family-tool-border);
+  color: var(--family-tool-fg);
+  background: var(--family-tool-bg);
+}
+
+.transcript-accordion,
+.transcript-history-toggle,
+.transcript-result-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 650;
+  text-align: left;
+}
+
+.transcript-history-toggle {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.transcript-result-toggle {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.transcript-chevron {
+  flex: 0 0 12px;
+  color: var(--accent);
+  font-weight: 700;
+  text-align: center;
+}
+
+.transcript-jump {
+  margin-left: auto;
+  padding: 2px 7px;
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.transcript-streaming {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.transcript-streaming-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: transcript-streaming-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes transcript-streaming-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transcript-streaming-dot {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+.transcript-tool-id {
+  margin-top: 5px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  word-break: break-all;
+}
+
+.transcript-json {
+  overflow: auto;
+  max-height: 320px;
+  margin: 8px 0 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overscroll-behavior: contain;
+}
+
+.transcript-result {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.transcript-result-json {
+  max-height: 260px;
+}
+
+.transcript-input-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.transcript-tool-call-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--family-tool-border);
+  border-radius: 6px;
+  background: var(--family-tool-bg);
+  color: var(--family-tool-fg);
+}
+
+.transcript-tool-call-chip .transcript-mono {
+  color: inherit;
+}
+
+.transcript-input-args {
+  overflow: hidden;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transcript-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-runs);
+}
+
+.transcript-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .footer {
