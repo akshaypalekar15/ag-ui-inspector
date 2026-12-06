@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import type { CapturedRun } from "../../shared/types";
 import { buildStateTimeline, pathIsTouched, type StateFrame } from "../../lib/stateTimeline";
 import JsonBlock from "./JsonBlock";
@@ -111,6 +111,19 @@ export default function StateView({
   const [followLatest, setFollowLatest] = useState(true);
   const [mode, setMode] = useState<RightMode>("tree");
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  // When switching runs, reset to latest and re-enable follow.
+  useEffect(() => {
+    setFollowLatest(true);
+    setActiveIndex(timeline.length > 0 ? timeline.length - 1 : 0);
+  }, [run.id]);
 
   useEffect(() => {
     if (timeline.length === 0) {
@@ -123,12 +136,6 @@ export default function StateView({
       setActiveIndex((i) => Math.min(i, timeline.length - 1));
     }
   }, [timeline.length, followLatest]);
-
-  // When switching runs, reset
-  useEffect(() => {
-    setFollowLatest(true);
-    setActiveIndex(timeline.length > 0 ? timeline.length - 1 : 0);
-  }, [run.id]);
 
   const frame: StateFrame | undefined = timeline[activeIndex];
   const hasFrames = timeline.length > 0;
@@ -145,7 +152,11 @@ export default function StateView({
     try {
       await navigator.clipboard.writeText(JSON.stringify(frame.state ?? null, null, 2));
       setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = undefined;
+      }, 1200);
     } catch {
       // ignore
     }

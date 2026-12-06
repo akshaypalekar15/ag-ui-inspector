@@ -119,6 +119,19 @@ describe("buildStateTimeline", () => {
     expect(frames[1].state).toEqual({ count: 2, items: ["a"] });
   });
 
+  it("keeps implicit-baseline warning when first delta is malformed", () => {
+    const frames = buildStateTimeline([
+      { id: "e1", seq: 1, event: { type: "STATE_DELTA", delta: { nope: true } as any } },
+      { id: "e2", seq: 2, event: { type: "STATE_DELTA", delta: [{ op: "add", path: "/x", value: 1 }] } }
+    ]);
+    expect(frames).toHaveLength(2);
+    expect(frames[0].warning).toMatch(/implicit empty baseline/i);
+    expect(frames[0].error).toMatch(/JSON Patch array/);
+    expect(frames[0].state).toEqual({});
+    expect(frames[1].warning).toBeUndefined();
+    expect(frames[1].state).toEqual({ x: 1 });
+  });
+
   it("records error for non-array delta and bad test op", () => {
     const frames = buildStateTimeline([
       { id: "e1", seq: 1, event: { type: "STATE_SNAPSHOT", snapshot: { a: 1 } } },

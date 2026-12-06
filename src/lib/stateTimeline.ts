@@ -229,12 +229,6 @@ function normalizeOp(raw: unknown, index: number): JsonPatchOperation {
   return out;
 }
 
-function opTouches(op: JsonPatchOperation): string[] {
-  const paths = [op.path];
-  if (op.from) paths.push(op.from);
-  return paths;
-}
-
 function applyOperation(doc: unknown, op: JsonPatchOperation): { doc: unknown; previousValue?: unknown; nextValue?: unknown } {
   switch (op.op) {
     case "add": {
@@ -381,7 +375,8 @@ export function buildStateTimeline(events: StateTimelineEvent[]): StateFrame[] {
         previousState,
         ops: [],
         touchedPaths: [],
-        error: `Event #${item.seq}: STATE_DELTA delta must be a JSON Patch array`
+        error: `Event #${item.seq}: STATE_DELTA delta must be a JSON Patch array`,
+        ...(warning ? { warning } : {})
       });
       continue;
     }
