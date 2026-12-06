@@ -8,7 +8,7 @@ import EventTable from "./EventTable";
 import MessagesView from "./MessagesView";
 import RunInputView from "./RunInputView";
 import RunSummaryStrip from "./RunSummaryStrip";
-import StateInspector from "./StateInspector";
+import StateView from "./StateView";
 
 export type DetailView = "events" | "messages" | "diagnostics" | "input" | "state";
 
@@ -266,7 +266,7 @@ export default function RunDetails({
         aria-labelledby="tab-state"
         hidden={view !== "state"}
       >
-        <StateInspector run={run} selectedEventId={selectedEventId} />
+        <StateView run={run} selectedEventId={selectedEventId} onJumpToEvent={jumpToEvent} />
       </div>
     </>
   );
