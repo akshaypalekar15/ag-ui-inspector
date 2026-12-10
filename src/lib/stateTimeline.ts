@@ -42,8 +42,28 @@ export interface StateTimelineEvent {
   };
 }
 
+class ReplayLimitError extends Error {}
+
+// Budget reconstructed data as well as input bytes: copy patches can expand a tiny trace.
+function replaySize(value: unknown, limit = 2_000_000): number {
+  let size = 0;
+  function visit(item: unknown, depth: number): void {
+    size += typeof item === "string" ? item.length * 2 + 16 : 16;
+    if (depth > 64 || size > limit) throw new ReplayLimitError("State replay resource limit exceeded");
+    if (item && typeof item === "object") {
+      for (const [key, child] of Object.entries(item)) {
+        size += key.length * 2;
+        visit(child, depth + 1);
+      }
+    }
+  }
+  visit(value, 0);
+  return size;
+}
+
 function clone<T>(value: T): T {
   if (value === undefined) return undefined as T;
+  replaySize(value);
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
@@ -141,7 +161,7 @@ function addAt(doc: unknown, path: string, value: unknown): unknown {
     const index = toArrayIndex(last, cur.length, true);
     cur.splice(index, 0, clone(value));
   } else if (isObject(cur)) {
-    cur[last] = clone(value);
+    Object.defineProperty(cur, last, { value: clone(value), enumerable: true, writable: true, configurable: true });
   } else {
     throw new Error(`Cannot add at path: ${path}`);
   }
@@ -291,9 +311,13 @@ function getSafe(doc: unknown, path: string): unknown {
 
 export function applyJsonPatch(doc: unknown, operations: unknown): { state: unknown; ops: PatchOpView[] } {
   if (!Array.isArray(operations)) throw new Error("STATE_DELTA delta must be a JSON Patch array");
+  if (operations.length > 1000) throw new ReplayLimitError("State replay operation limit exceeded");
   let current = clone(doc);
   const views: PatchOpView[] = [];
+  let work = 0;
   operations.forEach((raw, index) => {
+    work += replaySize(current) + replaySize(raw);
+    if (work > 8_000_000) throw new ReplayLimitError("State replay work limit exceeded");
     const op = normalizeOp(raw, index);
     const res = applyOperation(current, op);
     current = res.doc;
@@ -319,10 +343,22 @@ export function buildStateTimeline(events: StateTimelineEvent[]): StateFrame[] {
   const frames: StateFrame[] = [];
   let currentState: unknown = undefined;
   let hasSnapshot = false;
+  let retainedSize = 0;
 
   for (const item of ordered) {
     const type = item.event.type;
     if (type !== "STATE_SNAPSHOT" && type !== "STATE_DELTA") continue;
+
+    try {
+      if (frames.length) retainedSize += replaySize(frames[frames.length - 1], 20_000_000);
+      if (retainedSize > 20_000_000) throw new ReplayLimitError("State timeline memory limit exceeded");
+      replaySize(item.event);
+    } catch (error) {
+      frames.push({ seq: item.seq, eventId: item.id, eventType: type, state: undefined,
+        previousState: undefined, ops: [], touchedPaths: [],
+        error: error instanceof Error ? error.message : "State replay limit exceeded" });
+      break;
+    }
 
     if (type === "STATE_SNAPSHOT") {
       const snapshot = snapshotFromEvent(item.event);
@@ -413,6 +449,7 @@ export function buildStateTimeline(events: StateTimelineEvent[]): StateFrame[] {
         error: `Event #${item.seq}: ${message}`,
         ...(warning ? { warning } : {})
       });
+      if (caught instanceof ReplayLimitError) break;
     }
   }
 

@@ -46,6 +46,16 @@ You can load the prebuilt extension directly into Chrome or Edge in \~30 seconds
 
 ## Local Development
 
+### Import a saved trace
+
+Use **Import trace** in the panel toolbar to open a JSON file previously saved with **Export** or **Copy JSON**. Imported runs appear alongside live captures with an **Imported** label and work with Events, Messages, Diagnostics, Input, and State.
+
+Imports stay in this panel until **Clear** or the panel closes. Importing another file replaces the previous imported runs; it does not replace live captures or send any agent requests. Invalid files leave the current runs intact. The first version accepts existing inspector exports up to 10 MB, 100 runs, 2,000 events per run, and 500 diagnostics per run.
+
+Imported data is redacted again. Raw SSE frames are rebuilt from the redacted event objects, so exports without raw frames still support mock generation. Original SSE comments and formatting are not retained. Recorded statuses and diagnostics are preserved; importing does not rerun protocol validation.
+
+State reconstruction also has depth, operation, work, and retained-data limits. A trace that exceeds them stops state replay with a visible error; its recorded events remain available for inspection.
+
 ### Prerequisites
 
 * Node.js 20+

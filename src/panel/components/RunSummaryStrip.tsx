@@ -6,7 +6,7 @@ export default function RunSummaryStrip({ run }: { run: CapturedRun }) {
     <div className="run-summary-strip" aria-label="Selected run summary">
       <span
         className={`run-status status-${run.statusLabel} ${
-          run.statusLabel === "running" ? "pulsing" : ""
+          run.statusLabel === "running" && !run.imported ? "pulsing" : ""
         }`}
       >
         {run.statusLabel}

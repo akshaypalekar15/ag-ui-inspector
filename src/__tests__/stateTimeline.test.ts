@@ -145,6 +145,32 @@ describe("buildStateTimeline", () => {
 });
 
 describe("applyJsonPatch", () => {
+  it("treats __proto__ as a data property without changing the reconstructed prototype", () => {
+    const { state } = applyJsonPatch({}, [{ op: "add", path: "/__proto__", value: { polluted: true } }]);
+    expect(Object.getPrototypeOf(state)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(state, "__proto__")).toBe(true);
+    expect((state as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it("bounds copy amplification and reports a replay error instead of expanding indefinitely", () => {
+    const frames = buildStateTimeline([
+      { id: "s", seq: 1, event: { type: "STATE_SNAPSHOT", snapshot: { items: ["a".repeat(100)] } } },
+      { id: "d", seq: 2, event: { type: "STATE_DELTA", delta:
+        Array.from({ length: 20 }, (_, i) => ({ op: "copy", from: "", path: `/copy${i}` })) } },
+      { id: "after", seq: 3, event: { type: "STATE_SNAPSHOT", snapshot: {} } }
+    ]);
+    // Each fresh destination copies the entire accumulated document.
+    expect(frames[frames.length - 1]?.error).toMatch(/limit/);
+    expect(frames).toHaveLength(2);
+  });
+
+  it("bounds oversized snapshots and excessive patch operations", () => {
+    const frames = buildStateTimeline([
+      { id: "s", seq: 1, event: { type: "STATE_SNAPSHOT", snapshot: { data: "x".repeat(1_100_000) } } }
+    ]);
+    expect(frames[0].error).toMatch(/limit/);
+    expect(() => applyJsonPatch({}, Array(1001).fill({ op: "add", path: "/x", value: 1 }))).toThrow(/limit/);
+  });
   it("applies operations immutably and returns op views", () => {
     const original = { a: { b: 1 } };
     const result = applyJsonPatch(original, [{ op: "replace", path: "/a/b", value: 2 }]);

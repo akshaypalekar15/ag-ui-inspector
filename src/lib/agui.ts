@@ -77,7 +77,7 @@ const MESSAGE_END_TYPES = ["TEXT_MESSAGE_END", "REASONING_MESSAGE_END"];
 const MESSAGE_CONTENT_TYPES = ["TEXT_MESSAGE_CONTENT", "REASONING_MESSAGE_CONTENT"];
 
 export function eventFamily(type: string): EventFamily {
-  return FAMILY_BY_TYPE[type] ?? "unknown";
+  return Object.prototype.hasOwnProperty.call(FAMILY_BY_TYPE, type) ? FAMILY_BY_TYPE[type] : "unknown";
 }
 
 export function isTerminalEvent(event: AgUiEvent): boolean {
