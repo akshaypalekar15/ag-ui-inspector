@@ -110,7 +110,7 @@ function applyDelta(previous: InspectorState, delta: StateDelta): InspectorState
   return applyMeta(previous, delta.meta);
 }
 
-export function useInspectorPort(): InspectorPort {
+export function useInspectorPort(tabId: number): InspectorPort {
   const [state, setState] = useState<InspectorState>(EMPTY_STATE);
   const [connected, setConnected] = useState(false);
   const [notice, setNotice] = useState("");
@@ -144,7 +144,6 @@ export function useInspectorPort(): InspectorPort {
 
   useEffect(() => {
     let stopped = false;
-    const tabId = chrome.devtools.inspectedWindow.tabId;
 
     function connect(): void {
       if (stopped) return;
@@ -195,7 +194,7 @@ export function useInspectorPort(): InspectorPort {
       portRef.current?.disconnect();
       portRef.current = null;
     };
-  }, []);
+  }, [tabId]);
 
   return { state, connected, notice, notify, send, dismissNotice };
 }

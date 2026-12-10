@@ -26,8 +26,8 @@ function clampRunsWidth(width: number, workspaceWidth: number): number {
   return Math.min(maxWidth, Math.max(MIN_RUNS_WIDTH, width));
 }
 
-export default function App() {
-  const { state, connected, notice, notify, send, dismissNotice } = useInspectorPort();
+export default function App({ tabId }: { tabId: number }) {
+  const { state, connected, notice, notify, send, dismissNotice } = useInspectorPort(tabId);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [query, setQuery] = useState("");

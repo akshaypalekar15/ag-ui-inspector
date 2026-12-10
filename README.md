@@ -36,6 +36,10 @@ You can load the prebuilt extension directly into Chrome or Edge in \~30 seconds
 
 ## Usage
 
+Right-click an HTTP or HTTPS page and choose **Open AG-UI Inspector** to open Chrome's side panel. It follows the active web page in that browser window and begins capturing through the same debugger session used by the DevTools panel. Both views share captured runs and Attach, Detach, and Clear controls. Switching tabs resets the side panel's local selection and imported traces. Use **Detach** to stop capture for the selected page.
+
+The **AG-UI** tab in DevTools is also available through the workflow below.
+
 1. Open any application running AG-UI (or test immediately on the [AG-UI Dojo](https://dojo.ag-ui.com/)).
 
 2. Open Chrome DevTools (`F12` or `Cmd+Option+I` / `Ctrl+Shift+I`) and select the **AG-UI** panel tab.
