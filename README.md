@@ -58,7 +58,7 @@ State reconstruction also has depth, operation, work, and retained-data limits. 
 
 ### Prerequisites
 
-* Node.js 20+
+* Node.js 20.19+ (required by the patched build dependencies)
 
 * npm
 
