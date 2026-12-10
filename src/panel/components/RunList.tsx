@@ -19,6 +19,7 @@ const RunCard = memo(function RunCard({
       onClick={() => onSelect(run.id)}
     >
       <div className="run-card-top">
+        {run.imported && <span className="run-status">Imported</span>}
         <span className={`run-status status-${run.statusLabel}`}>{run.statusLabel}</span>
         <span className="run-time">{duration(run)}</span>
       </div>

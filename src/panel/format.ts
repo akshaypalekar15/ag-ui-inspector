@@ -10,7 +10,7 @@ export function formatTime(timestamp: number): string {
 }
 
 export function duration(run: CapturedRun): string {
-  if (!run.endedAt) return "live";
+  if (!run.endedAt) return run.imported ? "recorded" : "live";
   return `${Math.max(0, run.endedAt - run.startedAt)} ms`;
 }
 

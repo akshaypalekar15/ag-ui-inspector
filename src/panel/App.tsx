@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { generateMswHandler, generatePlaywrightMock } from "../lib/codegen";
+import { MAX_TRACE_BYTES, parseTraceImport } from "../lib/traceImport";
 import type { CapturedRun, InspectorState } from "../shared/types";
 import EmptyState from "./components/EmptyState";
 import RunDetails, { type DetailView } from "./components/RunDetails";
@@ -34,19 +35,44 @@ export default function App() {
   const [view, setView] = useState<DetailView>("events");
   const [includeRawFrames, setIncludeRawFrames] = useState(false);
   const [sampleLoaded, setSampleLoaded] = useState(false);
+  const [importedRuns, setImportedRuns] = useState<CapturedRun[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedAction, setCopiedAction] = useState<string | null>(null);
   const [runsWidth, setRunsWidth] = useState(DEFAULT_RUNS_WIDTH);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const copyTimerRef = useRef<number | undefined>(undefined);
 
-  const sampleActive = sampleLoaded && state.runs.length === 0;
+  const sampleActive = sampleLoaded && state.runs.length === 0 && importedRuns.length === 0;
   const runs = useMemo(
-    () => (sampleActive ? [SAMPLE_RUN] : state.runs),
-    [sampleActive, state.runs]
+    () => (sampleActive ? [SAMPLE_RUN] : [...importedRuns, ...state.runs]),
+    [sampleActive, state.runs, importedRuns]
   );
-  const totalEventsShown = sampleActive ? SAMPLE_RUN.events.length : state.totalEvents;
-  const droppedEventsShown = sampleActive ? 0 : state.droppedEvents;
+  const totalEventsShown = sampleActive ? SAMPLE_RUN.events.length : state.totalEvents + importedRuns.reduce((sum, run) => sum + run.events.length, 0);
+  const droppedEventsShown = sampleActive ? 0 : state.droppedEvents + importedRuns.reduce((sum, run) => sum + run.droppedEvents, 0);
+
+  async function importTrace(file: File): Promise<void> {
+    setImporting(true);
+    setImportMessage("");
+    try {
+      if (file.size > MAX_TRACE_BYTES) throw new Error("Trace files must be 10 MB or smaller.");
+      const imported = parseTraceImport(await file.text(), crypto.randomUUID());
+      setImportedRuns(imported);
+      setSampleLoaded(false);
+      setSelectedRunId(imported[0].id);
+      setSelectedEventId(imported[0].events[0]?.id ?? null);
+      setQuery("");
+      setFamily("all");
+      setView("events");
+      setImportMessage(`Imported ${imported.length} run(s). Available until cleared or this panel closes. Raw frames were rebuilt from redacted events.`);
+    } catch (error) {
+      setImportMessage(`Import failed: ${error instanceof Error ? error.message : "Unable to read this file."}`);
+    } finally {
+      setImporting(false);
+    }
+  }
 
   const selectedRun = useMemo(() => {
     return runs.find((run) => run.id === selectedRunId) ?? runs[0] ?? null;
@@ -162,6 +188,7 @@ export default function App() {
   function buildExportable(): InspectorState {
     return {
       ...state,
+      diagnostics: [...importedRuns.flatMap(run => run.diagnostics), ...state.diagnostics],
       runs: runs.map((run) =>
         includeRawFrames
           ? run
@@ -251,13 +278,30 @@ export default function App() {
             Detach
           </button>
           <button
-            disabled={!connected || state.tabId === null}
+            disabled={importing || ((!connected || state.tabId === null) && !importedRuns.length && !sampleLoaded)}
             onClick={() => {
               setSampleLoaded(false);
-              if (state.tabId !== null) send({ type: "clear", tabId: state.tabId });
+              setImportedRuns([]);
+              setImportMessage("");
+              if (connected && state.tabId !== null) send({ type: "clear", tabId: state.tabId });
             }}
           >
             Clear
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Import JSON trace file"
+            hidden
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void importTrace(file);
+            }}
+          />
+          <button disabled={importing} onClick={() => fileInputRef.current?.click()}>
+            {importing ? "Importing…" : "Import trace"}
           </button>
           <label className="raw-toggle">
             <input
@@ -296,6 +340,13 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {importMessage && (
+        <div className="notice" role="status" aria-live="polite">
+          {importMessage}
+          <button onClick={() => setImportMessage("")}>Dismiss</button>
+        </div>
+      )}
 
       {(notice || state.captureError) && (
         <div className="notice" role="status" aria-live="polite">

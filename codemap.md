@@ -21,6 +21,7 @@ Current scope: HTTP + Server-Sent Events, AG-UI 1.0 structural and lifecycle val
 | State timeline and JSON Patch | `src/lib/stateTimeline.ts` |
 | SSE decoder | `src/lib/sse.ts` |
 | Test mock codegen | `src/lib/codegen.ts` |
+| JSON trace import validation and redaction | `src/lib/traceImport.ts` |
 | Shared contracts | `src/shared/types.ts` |
 | Redaction | `src/shared/redaction.ts` |
 | Extension manifest | `src/assets/manifest.json` |
@@ -155,4 +156,8 @@ The Events tab offers flat and execution-tree views, text and family filters, co
 
 ### Feature limits relevant to new work
 
-HTTP/SSE and EventSource are the decoded transports. Protobuf is explicitly reported as unsupported; WebSocket and custom transports have no decoder. `agui.ts` classifies activity, subagent, and message-snapshot events, but there are no dedicated reconstructed views for them. Validation checks selected shapes and lifecycle rules rather than full AG-UI JSON Schema. Persistence lasts only for the browser session; there is no trace import or cross-session archive. Tests cover pure helpers and the store, not live Chrome/CDP capture or panel interactions. Preserve `shared/redaction.ts` on any new storage, export, or capture path.
+HTTP/SSE and EventSource are the decoded transports. Protobuf is explicitly reported as unsupported; WebSocket and custom transports have no decoder. `agui.ts` classifies activity, subagent, and message-snapshot events, but there are no dedicated reconstructed views for them. Validation checks selected shapes and lifecycle rules rather than full AG-UI JSON Schema. Persistence lasts only for the browser session; there is no cross-session archive. Tests cover pure helpers and the store, not live Chrome/CDP capture or panel interactions. Preserve `shared/redaction.ts` on any new storage, export, or capture path.
+
+### JSON trace import
+
+`App.tsx` reads exported JSON files and calls the pure `parseTraceImport` helper. The helper validates run/event envelopes, enforces file and collection limits, redacts imported fields, assigns fresh local IDs, and reconstructs SSE frames from redacted event payloads. Imported runs are labeled and held only in panel state alongside live runs; a new import replaces the previous imported batch. Clear removes them, and closing the panel discards them. Failed imports leave current runs untouched. Existing views and mock generators consume imported runs without a new capture or protocol execution. `traceImport.test.ts` covers import compatibility, projections, re-export/import, redaction, mock generation, malformed input, ID isolation, and limits.

@@ -22,6 +22,7 @@ export interface Diagnostic {
 }
 
 export interface CapturedRun {
+  imported?: boolean;
   id: string;
   tabId: number;
   requestId: string;
