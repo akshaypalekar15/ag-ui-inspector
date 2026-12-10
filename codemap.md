@@ -4,7 +4,7 @@
 
 Manifest V3 Chrome DevTools extension that passively captures AG-UI protocol traffic from the inspected tab and renders it as runs, events, diagnostics, and raw SSE frames.
 
-Current scope: HTTP + Server-Sent Events, AG-UI 1.0 structural and lifecycle validation, run grouping, redaction, filtering, incremental panel deltas, session persistence, token-chunk collapsing, state time travel, Playwright/MSW mock codegen, Vitest coverage, and JSON export.
+Current scope: HTTP + Server-Sent Events, AG-UI 1.0 structural and lifecycle validation, run grouping, redaction, filtering, incremental panel deltas, session persistence, token-chunk collapsing, execution tree, conversation transcript, state time travel, Playwright/MSW mock codegen, Vitest coverage, sample run, and JSON export.
 
 ## Quick navigation
 
@@ -16,6 +16,9 @@ Current scope: HTTP + Server-Sent Events, AG-UI 1.0 structural and lifecycle val
 | CDP network capture | `src/background/cdp-capture.ts` |
 | Run/event assembly | `src/background/store.ts` |
 | AG-UI protocol helpers | `src/lib/agui.ts` |
+| Execution tree | `src/lib/eventTree.ts` |
+| Conversation transcript | `src/lib/transcript.ts` |
+| State timeline and JSON Patch | `src/lib/stateTimeline.ts` |
 | SSE decoder | `src/lib/sse.ts` |
 | Test mock codegen | `src/lib/codegen.ts` |
 | Shared contracts | `src/shared/types.ts` |
@@ -88,7 +91,8 @@ Inspected tab
 - `EventTable` filters events, collapses consecutive message-content chunks by default, and keeps tool/state events visible.
 - `EventList` virtualizes filtered rows and expands collapsed chunk groups into selectable events.
 - `EventDetail`, `DiagnosticsView`, and `RunInputView` render the existing detail panes.
-- `StateInspector` reconstructs agent state at the selected event using the latest `STATE_SNAPSHOT` plus RFC 6902 `STATE_DELTA` patches.
+- `MessagesView` uses `buildTranscript` to combine input messages with streamed assistant text, reasoning, and tool calls, with links back to source events.
+- `StateView` uses `buildStateTimeline` to scrub state frames, inspect patch operations and touched paths, follow the latest frame, and view or copy JSON. `StateInspector.tsx` is an older unmounted component.
 
 ## Shared data model
 
@@ -122,6 +126,7 @@ Load `dist/` in Chrome via `chrome://extensions` → Developer mode → Load unp
 - HTTP + SSE is implemented. Protobuf is reported as unsupported; WebSocket/custom transports are not decoded.
 - Validation is a practical structural/stateful subset, not full generated JSON Schema validation.
 - Vitest covers SSE framing, AG-UI validation, redaction, run assembly, session persistence, and mock codegen.
+- The nine Vitest files also cover execution tree, state timeline, and transcript projections. Chrome/CDP integration and React interaction are not automated.
 - `chrome.debugger` requires the permission and shows Chrome's debugging infobar.
 
 ## Extension points
@@ -129,5 +134,25 @@ Load `dist/` in Chrome via `chrome://extensions` → Developer mode → Load unp
 - Add transports in `cdp-capture.ts` and new frame decoders beside `sse.ts`.
 - Replace lightweight checks in `agui.ts` with generated JSON Schema validation.
 - Switch persistence in `store.ts` from `chrome.storage.session` to IndexedDB for cross-session retention.
-- Add reconstructed message and tool views beside `StateInspector` in the panel.
+- Expand the existing `MessagesView` for more AG-UI message variants and add dedicated activity or subagent views if needed.
 - Add popup or side panel entries in `webpack.config.js` and `src/assets/manifest.json`.
+
+## Deeper implementation notes
+
+### Capture and run boundaries
+
+`useInspectorPort` connects to the `agui-panel` runtime port and sends `initialize` with the inspected tab id. The worker sends a full snapshot, then attempts debugger attachment. `CdpCapture` uses CDP 1.3, enables `Network`, and requests flattened auto-attachment for iframe targets. It reads buffered bytes with `Network.streamResourceContent`, later base64 chunks with `Network.dataReceived`, EventSource payloads with `Network.eventSourceMessageReceived`, and falls back to `Network.getResponseBody` when a completed SSE response produced no events. A per-request streaming `TextDecoder` handles UTF-8 across chunk boundaries.
+
+The store selects requests whose Accept header includes `text/event-stream` or whose POST body resembles `RunAgentInput` (`messages` plus `threadId` or `runId`). It fetches missing POST data through CDP. A 200 SSE response gets a decoder. Other candidate responses become error or unsupported runs with diagnostics. `RUN_STARTED` creates a run; repeated `runId` values within a request create separate runs. `RUN_FINISHED` and `RUN_ERROR` set terminal status. Closing with events but no terminal event marks a run truncated.
+
+The store caps history at 100 runs, 2,000 events per run, and 500 diagnostics. It persists debounced snapshots to `chrome.storage.session`, restores runs after a service worker restart, and resets attachment state. `sw.ts` batches changes every 80 ms as run summaries, appended events, diagnostics, removals, and metadata; the panel merges these deltas and reconnects with backoff.
+
+### UI projections
+
+The Events tab offers flat and execution-tree views, text and family filters, consecutive text/reasoning chunk collapsing, virtual rows, and keyboard navigation. `eventTree.ts` correlates run, step, tool, message, and reasoning spans and calculates durations. The Messages tab uses `transcript.ts` to assemble input history, assistant text, reasoning text, tool arguments/results, and jump-to-event links. The active State tab uses the pure `stateTimeline.ts` engine for RFC 6902 add/remove/replace/move/copy/test operations, an implicit empty baseline when needed, per-frame errors, and touched-path highlights. `StateInspector.tsx` imports `fast-json-patch` but is not mounted.
+
+`App.tsx` owns run and event selection, attach/detach/clear controls, resizable panes, a panel-local sample run, JSON copy/download, and Playwright/MSW mock copy actions. Export omits raw frames by default; the optional raw-frame setting includes the already redacted stored frames. `codegen.ts` replays assembled SSE frames as one response body. Playwright uses the captured method; MSW currently always emits `http.post`. Neither reproduces original chunk timing.
+
+### Feature limits relevant to new work
+
+HTTP/SSE and EventSource are the decoded transports. Protobuf is explicitly reported as unsupported; WebSocket and custom transports have no decoder. `agui.ts` classifies activity, subagent, and message-snapshot events, but there are no dedicated reconstructed views for them. Validation checks selected shapes and lifecycle rules rather than full AG-UI JSON Schema. Persistence lasts only for the browser session; there is no trace import or cross-session archive. Tests cover pure helpers and the store, not live Chrome/CDP capture or panel interactions. Preserve `shared/redaction.ts` on any new storage, export, or capture path.
