@@ -20,9 +20,10 @@ export function redactHeaders(headers: Record<string, string> | undefined): Reco
   const output: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(headers ?? {})) {
-    output[key] = SENSITIVE_HEADERS.has(key.toLowerCase()) || isSensitiveKey(key)
+    const safeValue = SENSITIVE_HEADERS.has(key.toLowerCase()) || isSensitiveKey(key)
       ? "[redacted]"
       : value;
+    Object.defineProperty(output, key, { value: safeValue, enumerable: true, writable: true, configurable: true });
   }
 
   return output;
@@ -60,8 +61,15 @@ export function redactValue(value: unknown, depth = 0): unknown {
   }
 
   const output: Record<string, unknown> = {};
+  const object = value as Record<string, unknown>;
+  // JSON Patch stores the sensitive field name in its pointer, not its value key.
+  const sensitivePatchValue = typeof object.op === "string" && typeof object.path === "string" &&
+    object.path.split("/").slice(1).some(token => isSensitiveKey(token.replace(/~1/g, "/").replace(/~0/g, "~")));
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    output[key] = isSensitiveKey(key) ? "[redacted]" : redactValue(child, depth + 1);
+    const safeValue = isSensitiveKey(key) || (key === "value" && sensitivePatchValue)
+      ? "[redacted]" : redactValue(child, depth + 1);
+    // Assignment to __proto__ would invoke the legacy prototype setter.
+    Object.defineProperty(output, key, { value: safeValue, enumerable: true, writable: true, configurable: true });
   }
   return output;
 }

@@ -54,6 +54,8 @@ Imports stay in this panel until **Clear** or the panel closes. Importing anothe
 
 Imported data is redacted again. Raw SSE frames are rebuilt from the redacted event objects, so exports without raw frames still support mock generation. Original SSE comments and formatting are not retained. Recorded statuses and diagnostics are preserved; importing does not rerun protocol validation.
 
+State reconstruction also has depth, operation, work, and retained-data limits. A trace that exceeds them stops state replay with a visible error; its recorded events remain available for inspection.
+
 ### Prerequisites
 
 * Node.js 20+

@@ -9,6 +9,23 @@ import { eventFamily } from "../lib/agui";
 function fixture() { return JSON.parse(JSON.stringify({ runs: [SAMPLE_RUN] })); }
 
 describe("trace import", () => {
+  it("does not turn imported __proto__ keys into inherited event fields", () => {
+    const trace = fixture();
+    trace.runs[0].events[0].event = JSON.parse('{"type":"STATE_SNAPSHOT","snapshot":{},"__proto__":{"timestamp":{"bad":true}}}');
+    const [run] = parseTraceImport(JSON.stringify(trace), "prototype");
+    expect(Object.getPrototypeOf(run.events[0].event)).toBe(Object.prototype);
+    expect(run.events[0].event.timestamp).toBeUndefined();
+  });
+
+  it("redacts patch values addressed by sensitive JSON Pointer paths", () => {
+    const trace = fixture();
+    trace.runs[0].events[0].event = { type: "STATE_DELTA", delta: [
+      { op: "add", path: "/credentials/apiKey", value: "private-patch-value" }
+    ] };
+    const [run] = parseTraceImport(JSON.stringify(trace), "secret");
+    expect(JSON.stringify(run)).not.toContain("private-patch-value");
+    expect(generateMswHandler(run)).not.toContain("private-patch-value");
+  });
   it("opens existing exports with isolated IDs and equivalent projections", () => {
     const [run] = parseTraceImport(JSON.stringify(fixture()), "first");
     const [again] = parseTraceImport(JSON.stringify(fixture()), "second");
