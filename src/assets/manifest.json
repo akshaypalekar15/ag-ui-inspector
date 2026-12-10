@@ -8,6 +8,9 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["debugger", "storage", "tabs"],
+  "side_panel": {
+    "default_path": "panel.html?mode=sidepanel"
+  },
+  "permissions": ["debugger", "storage", "tabs", "contextMenus", "sidePanel"],
   "host_permissions": ["<all_urls>"]
 }

@@ -1,5 +1,6 @@
 import { CdpCapture } from "./cdp-capture";
 import { InspectorStore } from "./store";
+import { registerInspectorMenu } from "./context-menu";
 import type {
   BackgroundToPanel,
   CapturedEvent,
@@ -23,6 +24,7 @@ let broadcastTimer: number | undefined;
 
 const store = new InspectorStore(applyStoreChange);
 const capture = new CdpCapture(store);
+registerInspectorMenu();
 
 function emptyDelta(): PendingDelta {
   return {

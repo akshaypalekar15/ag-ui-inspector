@@ -1,0 +1,29 @@
+body.side-panel {
+  min-width: 0;
+  min-height: 0;
+}
+
+@media (max-width: 800px) {
+  .side-panel .header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    max-height: 30vh;
+    overflow: auto;
+  }
+  .side-panel .header-actions { justify-content: flex-start; }
+  .side-panel .workspace {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: 150px minmax(360px, 1fr);
+    overflow: auto;
+  }
+  .side-panel .pane-resizer { display: none; }
+  .side-panel .events-layout {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(160px, 1fr) minmax(120px, 1fr);
+  }
+  .side-panel .run-summary-strip,
+  .side-panel .state-scrubber,
+  .side-panel .event-filters { flex-wrap: wrap; }
+  .side-panel .tabs { overflow-x: auto; max-width: 100%; }
+}
