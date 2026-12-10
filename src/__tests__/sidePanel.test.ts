@@ -17,7 +17,7 @@ function installBrowser() {
     windows: { getCurrent: vi.fn().mockResolvedValue({ id: 7 }) },
     tabs: {
       query: vi.fn().mockResolvedValue([{ id: 11, url: "https://example.test" }]),
-      onActivated: browserEvent(), onUpdated: browserEvent()
+      onActivated: browserEvent(), onUpdated: browserEvent(), onReplaced: browserEvent()
     },
     runtime: { onInstalled: browserEvent() },
     contextMenus: {
@@ -34,6 +34,54 @@ async function settle() { await new Promise(resolve => setTimeout(resolve, 0)); 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("inspector entry points", () => {
+  it("switches to a replacement tab without activation or URL events and cleans up", async () => {
+    const browser = installBrowser();
+    const target = vi.fn();
+    const stop = observeInspectedTab(true, target, vi.fn());
+    await settle();
+    expect(target).toHaveBeenLastCalledWith(11);
+    browser.tabs.query.mockResolvedValue([{ id: 12, url: "https://replacement.test" }]);
+    browser.tabs.onReplaced.emit(12, 11);
+    expect(target).toHaveBeenLastCalledWith(null);
+    await settle();
+    expect(target).toHaveBeenLastCalledWith(12);
+    expect(browser.tabs.query).toHaveBeenLastCalledWith({ active: true, windowId: 7 });
+    stop();
+    browser.tabs.onReplaced.emit(13, 12);
+    expect(browser.tabs.query).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates a pending lookup when a tab is replaced", async () => {
+    const browser = installBrowser();
+    let resolveOld: (tabs: unknown[]) => void = () => undefined;
+    browser.tabs.query.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    const target = vi.fn();
+    const stop = observeInspectedTab(true, target, vi.fn());
+    await settle();
+    browser.tabs.query.mockResolvedValue([{ id: 12, url: "https://replacement.test" }]);
+    browser.tabs.onReplaced.emit(12, 11);
+    await settle();
+    resolveOld([{ id: 11, url: "https://old.test" }]);
+    await settle();
+    expect(target).toHaveBeenLastCalledWith(12);
+    expect(target).not.toHaveBeenCalledWith(11);
+    stop();
+  });
+
+  it("keeps the current target when another window replaces a tab", async () => {
+    const browser = installBrowser();
+    const target = vi.fn();
+    const stop = observeInspectedTab(true, target, vi.fn());
+    await settle();
+    target.mockClear();
+    browser.tabs.onReplaced.emit(99, 98);
+    await settle();
+    expect(target).not.toHaveBeenCalledWith(null);
+    expect(target).toHaveBeenLastCalledWith(11);
+    expect(browser.tabs.query).toHaveBeenLastCalledWith({ active: true, windowId: 7 });
+    stop();
+  });
+
   it("keeps the fixed DevTools target", () => {
     const browser = installBrowser();
     const target = vi.fn();

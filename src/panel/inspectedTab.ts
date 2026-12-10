@@ -11,6 +11,7 @@ export function observeInspectedTab(
 
   let stopped = false;
   let windowId: number | undefined;
+  let currentTabId: number | null = null;
   let revision = 0;
 
   async function refresh(): Promise<void> {
@@ -19,7 +20,8 @@ export function observeInspectedTab(
       const [tab] = await chrome.tabs.query({ active: true, windowId });
       if (stopped || currentRevision !== revision) return;
       const supported = /^https?:\/\//.test(tab?.url ?? "");
-      onTab(supported ? tab?.id ?? null : null);
+      currentTabId = supported ? tab?.id ?? null : null;
+      onTab(currentTabId);
     } catch {
       if (!stopped && currentRevision === revision) onError("Unable to identify the active browser tab.");
     }
@@ -27,6 +29,7 @@ export function observeInspectedTab(
 
   function activated(info: chrome.tabs.TabActiveInfo): void {
     if (info.windowId === windowId) {
+      currentTabId = null;
       onTab(null);
       void refresh();
     }
@@ -36,8 +39,20 @@ export function observeInspectedTab(
     if (tab.windowId === windowId && tab.active && info.url) void refresh();
   }
 
+  function replaced(_addedTabId: number, removedTabId: number): void {
+    if (windowId === undefined) return;
+    if (removedTabId === currentTabId) {
+      currentTabId = null;
+      onTab(null);
+    }
+    // Replacement events have no window ID. Re-query this window and invalidate
+    // pending lookups instead of assuming the added tab belongs to this panel.
+    void refresh();
+  }
+
   chrome.tabs.onActivated.addListener(activated);
   chrome.tabs.onUpdated.addListener(updated);
+  chrome.tabs.onReplaced.addListener(replaced);
   void chrome.windows.getCurrent().then((window) => {
     if (stopped) return;
     windowId = window.id;
@@ -51,5 +66,6 @@ export function observeInspectedTab(
     stopped = true;
     chrome.tabs.onActivated.removeListener(activated);
     chrome.tabs.onUpdated.removeListener(updated);
+    chrome.tabs.onReplaced.removeListener(replaced);
   };
 }
