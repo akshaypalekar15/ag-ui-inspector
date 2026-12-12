@@ -2,15 +2,18 @@
 
 ## Purpose
 
-Manifest V3 Chrome DevTools extension that passively captures AG-UI protocol traffic from the inspected tab and renders it as runs, events, diagnostics, and raw SSE frames.
+Manifest V3 Chrome extension that passively captures AG-UI protocol traffic from a target tab and renders it as runs, events, diagnostics, and raw SSE frames in either the AG-UI DevTools tab or Chrome's side panel.
 
-Current scope: HTTP + Server-Sent Events, AG-UI 1.0 structural and lifecycle validation, run grouping, redaction, filtering, incremental panel deltas, session persistence, token-chunk collapsing, execution tree, conversation transcript, state time travel, Playwright/MSW mock codegen, Vitest coverage, sample run, and JSON export.
+Current scope: HTTP + Server-Sent Events, AG-UI 1.0 structural and lifecycle validation, run grouping, redaction, filtering, incremental panel deltas, session persistence, token-chunk collapsing, execution tree, conversation transcript, state time travel, Playwright/MSW mock codegen, Vitest coverage, sample run, JSON import/export, and context-menu access to a side panel that follows active and replacement tabs.
 
 ## Quick navigation
 
 | Area | Files |
 | --- | --- |
 | DevTools panel registration | `src/devtools/devtools.ts`, `src/devtools/devtools.html` |
+| Context-menu side-panel launcher | `src/background/context-menu.ts` |
+| Target-tab selection and replacement handling | `src/panel/inspectedTab.ts` |
+| Side-panel responsive layout | `src/panel/sidePanel.css` |
 | React UI | `src/panel/App.tsx`, `src/panel/components/*.tsx`, `src/panel/hooks/useInspectorPort.ts`, `src/panel/EventList.tsx`, `src/panel/panel.css`, `src/panel/panel.tsx`, `src/panel/panel.html` |
 | Extension runtime | `src/background/sw.ts` |
 | CDP network capture | `src/background/cdp-capture.ts` |
@@ -38,15 +41,25 @@ Inspected tab
   -> InspectorStore
   -> throttled run/event/diagnostic delta messages
   -> chrome.runtime Port
-  -> React DevTools panel
+  -> React inspector (DevTools panel and/or side panel)
 ```
 
 ### Entry points
 
 - `src/devtools/devtools.ts` registers the `AG-UI` DevTools panel with `panel.html`.
-- `src/panel/panel.tsx` mounts the React app into `#root`.
-- `src/background/sw.ts` is the MV3 service worker and owns all capture state.
+- `src/assets/manifest.json` retains `devtools_page` and declares `side_panel.default_path` as `panel.html?mode=sidepanel`; both entry points use the same React bundle.
+- `src/panel/panel.tsx` mounts `InspectorHost` into `#root`, detects side-panel mode, resolves the target tab, and renders `App` keyed by tab ID.
+- `src/background/sw.ts` is the MV3 service worker, owns all capture state, and calls `registerInspectorMenu`.
+- `src/background/context-menu.ts` registers **Open AG-UI Inspector** on installation/update for HTTP/HTTPS pages. Its click handler calls `chrome.sidePanel.open({ windowId })` directly during the user gesture.
 - `webpack.config.js` builds `background.js`, `devtools.js`, and `panel.js`.
+
+### Target-tab lifecycle and shared views
+
+`observeInspectedTab` in `src/panel/inspectedTab.ts` uses the fixed `chrome.devtools.inspectedWindow.tabId` in DevTools mode. In side-panel mode it obtains the panel's browser window and queries that window's active HTTP/HTTPS tab. Unsupported pages show a selection placeholder instead of mounting `App`.
+
+The side panel listens for `tabs.onActivated`, URL changes through `tabs.onUpdated`, and `tabs.onReplaced`. Replacing the current target immediately clears it and re-queries the active tab. Replacement events have no window ID, so the observer queries its own window instead of trusting the replacement ID. A revision counter rejects stale asynchronous query results, including queries started before replacement. Replacements elsewhere do not clear the current target. Cleanup removes all three listeners and ignores pending results.
+
+`App` receives an explicit `tabId`; `useInspectorPort(tabId)` initializes the shared background capture for that tab. Remounting on a target change disconnects the old port, cancels reconnect timers, and resets local selection, sample data, and imported traces. DevTools and the side panel share captured runs and Attach/Detach/Clear controls for the same target; imported traces remain local to each mounted app. Closing a view disconnects its port; use Detach to stop capture.
 
 ## Capture pipeline
 
@@ -86,8 +99,9 @@ Inspected tab
 
 ## UI
 
-- `useInspectorPort` owns port connection, reconnect backoff, state snapshots, delta merging, notices, and messaging.
-- `App` composes the header, run selection, export, codegen copy actions, and run details.
+- `useInspectorPort(tabId)` owns port connection, reconnect backoff, state snapshots, delta merging, notices, and messaging for the supplied target.
+- `App` composes the header, run selection, trace import/export, codegen copy actions, and run details.
+- `sidePanel.css` scopes narrow-layout overrides to `body.side-panel`; below 800px it stacks panes, wraps controls, and hides pane resizers while preserving the DevTools layout.
 - `RunList` renders captured runs; `RunDetails` owns the events/diagnostics/input/state tabs.
 - `EventTable` filters events, collapses consecutive message-content chunks by default, and keeps tool/state events visible.
 - `EventList` virtualizes filtered rows and expands collapsed chunk groups into selectable events.
@@ -119,15 +133,17 @@ npm run typecheck
 npm run build
 ```
 
-Load `dist/` in Chrome via `chrome://extensions` → Developer mode → Load unpacked. Open DevTools on a target page and select the **AG-UI** panel.
+Requires Node.js 20.19+ and Chrome 125+. Load `dist/` in Chrome via `chrome://extensions` → Developer mode → Load unpacked. Open DevTools on a target page and select the **AG-UI** panel, or right-click an HTTP/HTTPS page and choose **Open AG-UI Inspector**. Reload the extension after rebuilding an existing unpacked installation. The tracked `dist/` bundle includes both entry points.
+
+The manifest requests `debugger`, `storage`, `tabs`, `contextMenus`, and `sidePanel` permissions, with `<all_urls>` host permissions.
 
 ## Limits
 
 - Captured runs survive service worker restarts via `chrome.storage.session`; debugger attachment does not.
 - HTTP + SSE is implemented. Protobuf is reported as unsupported; WebSocket/custom transports are not decoded.
 - Validation is a practical structural/stateful subset, not full generated JSON Schema validation.
-- Vitest covers SSE framing, AG-UI validation, redaction, run assembly, session persistence, and mock codegen.
-- The nine Vitest files also cover execution tree, state timeline, and transcript projections. Chrome/CDP integration and React interaction are not automated.
+- Vitest covers SSE framing, AG-UI validation, redaction, run assembly, session persistence, mock codegen, execution tree, state timeline, transcript projections, and trace import.
+- `sidePanel.test.ts` mocks Chrome APIs to cover fixed DevTools targets, window-scoped active tabs, restricted pages, query errors, stale replies, context-menu opening during the click gesture, replacement tabs, and listener cleanup. The suite currently has 64 tests across 11 files. Live Chrome/CDP integration and React interaction are not automated.
 - `chrome.debugger` requires the permission and shows Chrome's debugging infobar.
 
 ## Extension points
@@ -136,7 +152,7 @@ Load `dist/` in Chrome via `chrome://extensions` → Developer mode → Load unp
 - Replace lightweight checks in `agui.ts` with generated JSON Schema validation.
 - Switch persistence in `store.ts` from `chrome.storage.session` to IndexedDB for cross-session retention.
 - Expand the existing `MessagesView` for more AG-UI message variants and add dedicated activity or subagent views if needed.
-- Add popup or side panel entries in `webpack.config.js` and `src/assets/manifest.json`.
+- Extend the existing side-panel launcher in `context-menu.ts`, target selection in `inspectedTab.ts`, and responsive layout in `sidePanel.css`; no separate Webpack entry is needed for the current shared UI.
 
 ## Deeper implementation notes
 
@@ -156,8 +172,10 @@ The Events tab offers flat and execution-tree views, text and family filters, co
 
 ### Feature limits relevant to new work
 
-HTTP/SSE and EventSource are the decoded transports. Protobuf is explicitly reported as unsupported; WebSocket and custom transports have no decoder. `agui.ts` classifies activity, subagent, and message-snapshot events, but there are no dedicated reconstructed views for them. Validation checks selected shapes and lifecycle rules rather than full AG-UI JSON Schema. Persistence lasts only for the browser session; there is no cross-session archive. Tests cover pure helpers and the store, not live Chrome/CDP capture or panel interactions. Preserve `shared/redaction.ts` on any new storage, export, or capture path.
+HTTP/SSE and EventSource are the decoded transports. Protobuf is explicitly reported as unsupported; WebSocket and custom transports have no decoder. `agui.ts` classifies activity, subagent, and message-snapshot events, but there are no dedicated reconstructed views for them. Validation checks selected shapes and lifecycle rules rather than full AG-UI JSON Schema. Persistence lasts only for the browser session; there is no cross-session archive. Tests cover pure helpers, the store, and mocked browser entry points, not live Chrome/CDP capture or panel interactions. Preserve `shared/redaction.ts` on any new storage, export, or capture path.
 
 ### JSON trace import
 
 `App.tsx` reads exported JSON files and calls the pure `parseTraceImport` helper. The helper validates run/event envelopes, enforces file and collection limits, redacts imported fields, assigns fresh local IDs, and reconstructs SSE frames from redacted event payloads. Imported runs are labeled and held only in panel state alongside live runs; a new import replaces the previous imported batch. Clear removes them, and closing the panel discards them. Failed imports leave current runs untouched. Existing views and mock generators consume imported runs without a new capture or protocol execution. `traceImport.test.ts` covers import compatibility, projections, re-export/import, redaction, mock generation, malformed input, ID isolation, and limits.
+
+Import limits are 10 MB per file, 100 runs, 2,000 events per run, and 500 diagnostics per run. Recorded statuses and diagnostics are preserved rather than rerunning protocol validation. State reconstruction in `stateTimeline.ts` also bounds depth, operation count, work, and retained data; exceeding a replay limit surfaces an error while leaving recorded events available. Switching or replacing the side panel's target discards its imported batch as part of the app remount.
