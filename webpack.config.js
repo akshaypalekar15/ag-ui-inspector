@@ -50,7 +50,10 @@ module.exports = (_env, argv) => ({
       inject: "body"
     }),
     new CopyWebpackPlugin({
-      patterns: [{ from: "./src/assets/manifest.json", to: "manifest.json" }]
+      patterns: [
+        { from: "./src/assets/manifest.json", to: "manifest.json" },
+        { from: "./icons", to: "icons" }
+      ]
     })
   ]
 });
