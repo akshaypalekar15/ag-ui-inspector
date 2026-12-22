@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AG-UI Inspector — Chrome DevTools for AG-UI 1.0 Streams</title>
+  <meta name="description" content="Open-source Chrome DevTools extension for debugging AG-UI 1.0 SSE streams, reconstructing chat & tool calls, scrubbing RFC 6902 state deltas, and exporting Playwright/MSW mocks." />
+  <meta property="og:title" content="AG-UI Inspector" />
+  <meta property="og:description" content="Zero-code Chrome DevTools extension for AG-UI 1.0 SSE agent streams." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://github.com/akshaypalekar15/ag-ui-inspector" />
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182032;
+      --border: #263149;
+      --text: #e6edf7;
+      --muted: #93a4bf;
+      --accent: #2dd4bf;
+      --accent-2: #38bdf8;
+      --warn: #fbbf24;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    a { color: var(--accent-2); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(10px);
+      background: rgba(11, 15, 23, 0.85);
+      z-index: 20;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 60px;
+      gap: 16px;
+    }
+    .brand { font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 999px; background: var(--accent); }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 14px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #061018;
+      border: none;
+    }
+    .hero { padding: 56px 0 32px; }
+    h1 { font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.15; margin: 12px 0; }
+    .lead { color: var(--muted); font-size: 1.1rem; max-width: 720px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+    .sim {
+      margin: 28px 0 48px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    .sim-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .tabs { display: flex; gap: 6px; }
+    .tab {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .tab.active {
+      color: var(--text);
+      background: var(--bg);
+      border-color: var(--border);
+    }
+    .sim-body { padding: 18px; min-height: 220px; }
+    .card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    .warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.4); }
+    pre {
+      margin: 8px 0 0;
+      padding: 10px;
+      border-radius: 6px;
+      background: #070a10;
+      color: #cbd5e1;
+      font-size: 12px;
+      overflow-x: auto;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin: 24px 0 56px;
+    }
+    .feat {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .feat h3 { margin: 0 0 8px; font-size: 16px; }
+    .feat p { margin: 0; color: var(--muted); font-size: 14px; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0 40px;
+      color: var(--muted);
+      font-size: 14px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--panel-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">
+        <span class="dot"></span>
+        <span>AG-UI Inspector</span>
+      </a>
+      <div class="nav-links">
+        <a href="#simulator">Simulator</a>
+        <a href="#features">Features</a>
+        <a href="https://github.com/akshaypalekar15/ag-ui-inspector/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/akshaypalekar15/ag-ui-inspector/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a class="btn" href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <span class="badge">AG-UI 1.0 • Manifest V3 DevTools</span>
+      <h1>Debug AG-UI agent streams without touching app code.</h1>
+      <p class="lead">
+        Passive Chrome DevTools capture for SSE runs, stitched tool-call transcripts, RFC 6902 state time-travel
+        (with implicit <code>{}</code> baselines), and 1-click Playwright &amp; MSW mock exports.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/akshaypalekar15/ag-ui-inspector/releases" target="_blank" rel="noopener">Download Release ZIP</a>
+        <a class="btn" href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">View Source on GitHub</a>
+      </div>
+    </section>
+
+    <section id="simulator" class="sim" aria-label="Interactive DevTools Simulator">
+      <div class="sim-bar">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="tree">Execution Tree</button>
+          <button class="tab" data-tab="messages">Messages</button>
+          <button class="tab" data-tab="state">State Timeline</button>
+        </div>
+        <div class="actions" style="margin:0">
+          <button class="btn" id="copy-playwright">Copy Playwright Mock</button>
+          <button class="btn" id="copy-msw">Copy MSW Handler</button>
+        </div>
+      </div>
+      <div class="sim-body" id="sim-output"></div>
+    </section>
+
+    <section id="features" class="grid">
+      <div class="feat">
+        <h3>Passive CDP Capture</h3>
+        <p>Attach on demand to inspect <code>text/event-stream</code> frames across runs and subagents with zero SDK hooks.</p>
+      </div>
+      <div class="feat">
+        <h3>Transcript &amp; Tool Stitching</h3>
+        <p>Reassemble fragmented assistant chunks, reasoning blocks, and <code>TOOL_CALL_ARGS</code> JSON with Jump to Event.</p>
+      </div>
+      <div class="feat">
+        <h3>RFC 6902 Time-Travel</h3>
+        <p>Scrub snapshots and patches safely—synthesizing an implicit <code>{}</code> baseline when deltas arrive early.</p>
+      </div>
+      <div class="feat">
+        <h3>Deterministic Mocks</h3>
+        <p>Export scrubbed fixtures to Playwright or MSW locally while keeping headers and secrets on your machine.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <span>MIT Open Source • <a href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">akshaypalekar15/ag-ui-inspector</a></span>
+    <span>
+      <a href="https://github.com/akshaypalekar15/ag-ui-inspector/releases" target="_blank" rel="noopener">Releases</a> ·
+      <a href="https://github.com/akshaypalekar15/ag-ui-inspector/issues" target="_blank" rel="noopener">Issues</a>
+    </span>
+  </footer>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const REPO_URL = "https://github.com/akshaypalekar15/ag-ui-inspector";
+    const stateFrames = [
+      { label: "Frame 1 (Implicit {})", warning: "No STATE_SNAPSHOT yet — implicit {} baseline", doc: {} },
+      { label: "Frame 2 (STATE_DELTA)", warning: null, doc: { plan: ["search_docs"], status: "running" } },
+      { label: "Frame 3 (STATE_SNAPSHOT)", warning: null, doc: { plan: ["search_docs", "draft_answer"], status: "complete" } }
+    ];
+    let activeTab = "tree";
+    let frameIndex = 0;
+
+    const out = document.getElementById("sim-output");
+    const toast = document.getElementById("toast");
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    function render() {
+      if (activeTab === "tree") {
+        out.innerHTML = `
+          <div class="card">
+            <div class="row"><strong>RUN run_94a</strong><span class="badge">612ms</span></div>
+            <div class="card" style="margin-top:10px">
+              <div class="row"><span>STEP retrieve_context</span><span class="badge">190ms</span></div>
+              <pre>TOOL_CALL tool_1 · search_docs({"query":"ag-ui state delta"})</pre>
+            </div>
+            <div class="card">
+              <div class="row"><span>STEP synthesize_reply</span><span class="badge">422ms</span></div>
+              <pre>TEXT_MESSAGE_CONTENT · stitched 14 SSE chunks</pre>
+            </div>
+          </div>`;
+      } else if (activeTab === "messages") {
+        out.innerHTML = `
+          <div class="card">
+            <div class="row">
+              <strong>Assistant Turn</strong>
+              <button class="btn" onclick="activeTab='state'; setActiveTabBtn('state'); render();">Jump to Event #3</button>
+            </div>
+            <p style="margin:8px 0 0;color:#cbd5e1">Parsed tool arguments and stitched the final response cleanly.</p>
+            <pre>{"toolCallId":"tool_1","args":{"query":"ag-ui state delta"},"validJson":true}</pre>
+          </div>`;
+      } else {
+        const current = stateFrames[frameIndex];
+        out.innerHTML = `
+          <div class="row" style="margin-bottom:12px">
+            <label for="frame-range">Scrub timeline: <strong>${current.label}</strong></label>
+            <input id="frame-range" type="range" min="0" max="${stateFrames.length - 1}" value="${frameIndex}" />
+          </div>
+          ${current.warning ? `<div class="card"><span class="badge warn">${current.warning}</span></div>` : ""}
+          <pre>${JSON.stringify(current.doc, null, 2)}</pre>`;
+        document.getElementById("frame-range").addEventListener("input", (e) => {
+          frameIndex = Number(e.target.value);
+          render();
+        });
+      }
+    }
+
+    function setActiveTabBtn(name) {
+      document.querySelectorAll(".tab").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === name);
+      });
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.tab;
+        setActiveTabBtn(activeTab);
+        render();
+      });
+    });
+
+    document.getElementById("copy-playwright").addEventListener("click", () => {
+      navigator.clipboard?.writeText(`// Fixture from ${REPO_URL}\nawait page.route('**/ag-ui', r => r.fulfill({ status: 200, body: 'data: {"type":"RUN_FINISHED"}\\n\\n' }));`);
+      showToast("Copied Playwright mock fixture");
+    });
+
+    document.getElementById("copy-msw").addEventListener("click", () => {
+      navigator.clipboard?.writeText(`// MSW handler from ${REPO_URL}\nhttp.get('/ag-ui', () => new HttpResponse('data: {"type":"RUN_FINISHED"}\\n\\n', { headers: { 'Content-Type': 'text/event-stream' } }))`);
+      showToast("Copied MSW SSE handler");
+    });
+
+    render();
+  </script>
+</body>
+</html>
