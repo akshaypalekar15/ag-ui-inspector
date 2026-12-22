@@ -1,752 +1,340 @@
 <!DOCTYPE html>
-<html lang="en" class="dark scroll-smooth">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AG-UI Inspector — Chrome DevTools Extension for AG-UI 1.0 Streams</title>
-  <!-- Load Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Load Inter & JetBrains Mono Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
-          },
-          colors: {
-            canvas: '#0b0f17',
-            surface: '#111827',
-            surfaceHover: '#161f32',
-            borderSubtle: '#1f2937',
-          }
-        }
-      }
-    }
-  </script>
+  <title>AG-UI Inspector — Chrome DevTools for AG-UI 1.0 Streams</title>
+  <meta name="description" content="Open-source Chrome DevTools extension for debugging AG-UI 1.0 SSE streams, reconstructing chat & tool calls, scrubbing RFC 6902 state deltas, and exporting Playwright/MSW mocks." />
+  <meta property="og:title" content="AG-UI Inspector" />
+  <meta property="og:description" content="Zero-code Chrome DevTools extension for AG-UI 1.0 SSE agent streams." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://github.com/akshaypalekar15/ag-ui-inspector" />
   <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182032;
+      --border: #263149;
+      --text: #e6edf7;
+      --muted: #93a4bf;
+      --accent: #2dd4bf;
+      --accent-2: #38bdf8;
+      --warn: #fbbf24;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
     body {
-      background-color: #0b0f17;
-      color: #f3f4f6;
-      font-family: 'Inter', system-ui, sans-serif;
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
     }
-    /* Custom range slider for the State Time-Travel Scrubber */
-    input[type="range"].scrubber {
-      -webkit-appearance: none;
-      appearance: none;
-      height: 6px;
-      background: #1f2937;
-      border-radius: 9999px;
-      outline: none;
+    a { color: var(--accent-2); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(10px);
+      background: rgba(11, 15, 23, 0.85);
+      z-index: 20;
     }
-    input[type="range"].scrubber::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 16px;
-      height: 16px;
-      border-radius: 9999px;
-      background: #22d3ee;
-      border: 2px solid #0b0f17;
-      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.35);
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 60px;
+      gap: 16px;
+    }
+    .brand { font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 10px; }
+    .dot { width: 10px; height: 10px; border-radius: 999px; background: var(--accent); }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 14px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-weight: 600;
       cursor: pointer;
-      transition: transform 0.15s ease;
+      font-size: 14px;
     }
-    input[type="range"].scrubber::-webkit-slider-thumb:hover {
-      transform: scale(1.15);
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #061018;
+      border: none;
     }
-    /* Subtle radial hero glow */
-    .hero-glow {
-      background: radial-gradient(600px circle at 50% 0%, rgba(34, 211, 238, 0.12), transparent 65%);
+    .hero { padding: 56px 0 32px; }
+    h1 { font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.15; margin: 12px 0; }
+    .lead { color: var(--muted); font-size: 1.1rem; max-width: 720px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+    .sim {
+      margin: 28px 0 48px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--panel);
+      overflow: hidden;
     }
-    /* Keyframe pulse for capturing indicator */
-    @keyframes soft-pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
+    .sim-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
     }
-    .animate-soft-pulse {
-      animation: soft-pulse 1.8s ease-in-out infinite;
+    .tabs { display: flex; gap: 6px; }
+    .tab {
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
     }
+    .tab.active {
+      color: var(--text);
+      background: var(--bg);
+      border-color: var(--border);
+    }
+    .sim-body { padding: 18px; min-height: 220px; }
+    .card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    .warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.4); }
+    pre {
+      margin: 8px 0 0;
+      padding: 10px;
+      border-radius: 6px;
+      background: #070a10;
+      color: #cbd5e1;
+      font-size: 12px;
+      overflow-x: auto;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin: 24px 0 56px;
+    }
+    .feat {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .feat h3 { margin: 0 0 8px; font-size: 16px; }
+    .feat p { margin: 0; color: var(--muted); font-size: 14px; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0 40px;
+      color: var(--muted);
+      font-size: 14px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--panel-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
   </style>
 </head>
-<body class="min-h-screen antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
-
-  <!-- Toast Notification Container -->
-  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden transform transition-all duration-300 translate-y-2 opacity-0">
-    <div class="flex items-center gap-3 rounded-lg border border-emerald-500/30 bg-[#111827]/95 px-4 py-3 text-sm text-gray-100 shadow-2xl backdrop-blur">
-      <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
-        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-      </span>
-      <span id="toast-message">Copied mock to clipboard! If AG-UI Inspector saved you time, leave a ★ on GitHub.</span>
-    </div>
-  </div>
-
-  <!-- 1. Top Navigation Bar -->
-  <header class="sticky top-0 z-40 border-b border-[#1f2937] bg-[#0b0f17]/85 backdrop-blur-md">
-    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
-      <div class="flex items-center gap-3">
-        <!-- Brand Logo -->
-        <a href="#" class="flex items-center gap-2.5 text-white hover:opacity-90 transition">
-          <div class="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-400">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
-            </svg>
-          </div>
-          <span class="font-semibold tracking-tight text-base">AG-UI Inspector</span>
-        </a>
-        <span class="hidden sm:inline-flex items-center rounded-full border border-[#1f2937] bg-[#111827] px-2.5 py-0.5 font-mono text-[11px] font-medium text-cyan-300">
-          v0.1 · Early Access
-        </span>
-      </div>
-
-      <!-- Navigation Links -->
-      <nav class="hidden md:flex items-center gap-6 text-sm text-gray-400">
-        <a href="#preview" class="hover:text-white transition">Live Preview</a>
-        <a href="#features" class="hover:text-white transition">Features</a>
-        <a href="#quickstart" class="hover:text-white transition">Quickstart</a>
-        <a href="#concepts" class="hover:text-white transition">Concepts</a>
-      </nav>
-
-      <!-- Star CTA -->
-      <div class="flex items-center gap-2.5">
-        <a href="#quickstart" class="inline-flex items-center gap-1.5 rounded-lg border border-[#1f2937] bg-[#111827] px-3 py-1.5 text-xs sm:text-sm font-medium text-gray-200 hover:border-amber-400/40 hover:text-white transition">
-          <span class="text-amber-400">★</span>
-          <span>Star on GitHub</span>
-        </a>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">
+        <span class="dot"></span>
+        <span>AG-UI Inspector</span>
+      </a>
+      <div class="nav-links">
+        <a href="#simulator">Simulator</a>
+        <a href="#features">Features</a>
+        <a href="https://github.com/akshaypalekar15/ag-ui-inspector/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/akshaypalekar15/ag-ui-inspector/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+        <a class="btn" href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>
   </header>
 
-  <main class="hero-glow">
-    <!-- 2. Hero Section -->
-    <section class="mx-auto max-w-6xl px-4 pt-14 pb-10 text-center sm:px-6 sm:pt-20 sm:pb-12">
-      <div class="inline-flex items-center gap-2 rounded-full border border-cyan-500/20 bg-cyan-500/10 px-3 py-1 font-mono text-xs text-cyan-300 mb-6">
-        <span class="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-soft-pulse"></span>
-        Open-Source Chrome DevTools Extension · MIT License
-      </div>
-
-      <h1 class="mx-auto max-w-4xl text-3xl font-bold tracking-tight text-white sm:text-5xl lg:text-[54px] lg:leading-[1.12]">
-        Debug AG-UI 1.0 agent streams directly in <span class="bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">Chrome DevTools</span>.
-      </h1>
-
-      <p class="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-gray-400 sm:text-lg">
-        Capture SSE traffic passively via CDP with zero app-code changes. Reconstruct execution trees, stitch fragmented tool-call JSON, time-travel through RFC 6902 state deltas, and export Playwright/MSW mocks in one click.
+  <main class="container">
+    <section class="hero">
+      <span class="badge">AG-UI 1.0 • Manifest V3 DevTools</span>
+      <h1>Debug AG-UI agent streams without touching app code.</h1>
+      <p class="lead">
+        Passive Chrome DevTools capture for SSE runs, stitched tool-call transcripts, RFC 6902 state time-travel
+        (with implicit <code>{}</code> baselines), and 1-click Playwright &amp; MSW mock exports.
       </p>
-
-      <!-- Hero CTAs -->
-      <div class="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
-        <a href="#quickstart" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-[#0b0f17] shadow-lg shadow-cyan-500/20 hover:bg-cyan-400 transition">
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/>
-          </svg>
-          Download Latest Release (ZIP)
-        </a>
-        <a href="#preview" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg border border-[#1f2937] bg-[#111827] px-5 py-2.5 text-sm font-medium text-gray-200 hover:border-gray-600 hover:text-white transition">
-          Try Interactive Preview
-          <svg class="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
-          </svg>
-        </a>
-      </div>
-
-      <!-- Trust Strip -->
-      <div class="mt-8 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-mono text-gray-500">
-        <span>MIT Open Source</span>
-        <span class="hidden sm:inline text-gray-700">·</span>
-        <span>Local-First Redaction</span>
-        <span class="hidden sm:inline text-gray-700">·</span>
-        <span>Pure Vitest Core</span>
-        <span class="hidden sm:inline text-gray-700">·</span>
-        <span>Built-in Sample Run</span>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/akshaypalekar15/ag-ui-inspector/releases" target="_blank" rel="noopener">Download Release ZIP</a>
+        <a class="btn" href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">View Source on GitHub</a>
       </div>
     </section>
 
-    <!-- 3. Interactive DevTools Panel Preview -->
-    <section id="preview" class="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
-      <div class="overflow-hidden rounded-xl border border-[#1f2937] bg-[#111827] shadow-2xl shadow-black/60">
-        <!-- Mock DevTools Top Toolbar -->
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#1f2937] bg-[#0d1320] px-4 py-2.5">
-          <div class="flex flex-wrap items-center gap-3">
-            <div class="flex items-center gap-1.5">
-              <span class="h-2.5 w-2.5 rounded-full bg-rose-500/80"></span>
-              <span class="h-2.5 w-2.5 rounded-full bg-amber-500/80"></span>
-              <span class="h-2.5 w-2.5 rounded-full bg-emerald-500/80"></span>
-            </div>
-            <span class="font-mono text-xs font-semibold text-gray-200">AG-UI</span>
-            <span class="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-400">
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-soft-pulse"></span>
-              Capturing
-            </span>
-            <span class="hidden lg:inline font-mono text-[11px] text-gray-500">
-              run_9ee2a37c · 166 events · 10.5s
-            </span>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <button onclick="copyMock('playwright')" class="rounded-md border border-[#1f2937] bg-[#111827] px-2.5 py-1 font-mono text-[11px] text-gray-200 hover:border-cyan-500/50 hover:text-cyan-300 transition cursor-pointer">
-              Copy as Playwright Mock
-            </button>
-            <button onclick="copyMock('msw')" class="rounded-md border border-[#1f2937] bg-[#111827] px-2.5 py-1 font-mono text-[11px] text-gray-200 hover:border-cyan-500/50 hover:text-cyan-300 transition cursor-pointer">
-              Copy as MSW Handler
-            </button>
-          </div>
+    <section id="simulator" class="sim" aria-label="Interactive DevTools Simulator">
+      <div class="sim-bar">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="tree">Execution Tree</button>
+          <button class="tab" data-tab="messages">Messages</button>
+          <button class="tab" data-tab="state">State Timeline</button>
         </div>
-
-        <!-- Tab Switcher Bar -->
-        <div class="flex items-center gap-1 border-b border-[#1f2937] bg-[#0f1623] px-4">
-          <button data-tab="tree" class="tab-btn relative px-3.5 py-2.5 text-xs font-medium text-cyan-400 transition cursor-pointer">
-            Execution Tree
-            <span class="tab-indicator absolute inset-x-0 bottom-0 h-0.5 bg-cyan-400"></span>
-          </button>
-          <button data-tab="messages" class="tab-btn relative px-3.5 py-2.5 text-xs font-medium text-gray-400 hover:text-gray-200 transition cursor-pointer">
-            Messages
-            <span class="tab-indicator absolute inset-x-0 bottom-0 h-0.5 bg-transparent"></span>
-          </button>
-          <button data-tab="state" class="tab-btn relative px-3.5 py-2.5 text-xs font-medium text-gray-400 hover:text-gray-200 transition cursor-pointer">
-            State
-            <span class="ml-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">4 frames</span>
-            <span class="tab-indicator absolute inset-x-0 bottom-0 h-0.5 bg-transparent"></span>
-          </button>
-        </div>
-
-        <!-- Tab 1: Execution Tree -->
-        <div id="panel-tree" class="tab-panel p-4 sm:p-5 font-mono text-xs">
-          <div class="flex items-center justify-between mb-3 text-[11px] text-gray-500">
-            <span>Click any node to inspect its event metadata.</span>
-            <span>DURATION: <span class="text-gray-300">10,549 ms</span></span>
-          </div>
-
-          <div class="space-y-1.5">
-            <!-- Root Run -->
-            <div>
-              <div class="tree-node flex items-center justify-between rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 cursor-pointer transition" data-node="run">
-                <div class="flex items-center gap-2 min-w-0">
-                  <button onclick="toggleBranch(event, 'branch-run')" class="text-gray-400 hover:text-white">▾</button>
-                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">RUN_STARTED</span>
-                  <span class="truncate text-gray-100">run_9ee2a37c (ev-market-trends)</span>
-                </div>
-                <span class="shrink-0 text-gray-400 ml-3">10,549 ms</span>
-              </div>
-
-              <!-- Children of Run -->
-              <div id="branch-run" class="ml-4 sm:ml-6 mt-1.5 space-y-1.5 border-l border-[#1f2937] pl-3 sm:pl-4">
-                <!-- Step: Researcher -->
-                <div>
-                  <div class="tree-node flex items-center justify-between rounded-lg border border-transparent hover:border-[#1f2937] hover:bg-[#161f32] px-3 py-2 cursor-pointer transition" data-node="step">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <button onclick="toggleBranch(event, 'branch-step')" class="text-gray-400 hover:text-white">▾</button>
-                      <span class="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">STEP_STARTED</span>
-                      <span class="truncate text-gray-200">Researcher</span>
-                    </div>
-                    <span class="shrink-0 text-gray-400 ml-3">7,820 ms</span>
-                  </div>
-
-                  <!-- Children of Step -->
-                  <div id="branch-step" class="ml-4 sm:ml-6 mt-1.5 space-y-1.5 border-l border-[#1f2937] pl-3 sm:pl-4">
-                    <div class="tree-node flex items-center justify-between rounded-lg border border-transparent hover:border-[#1f2937] hover:bg-[#161f32] px-3 py-2 cursor-pointer transition" data-node="tool" id="node-tool-call">
-                      <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-gray-600">•</span>
-                        <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">TOOL_CALL_START</span>
-                        <span class="truncate text-gray-200">search_ev_trends</span>
-                        <span class="hidden sm:inline rounded bg-[#1f2937] px-1.5 py-0.5 text-[10px] text-emerald-400">200 OK</span>
-                      </div>
-                      <span class="shrink-0 text-gray-400 ml-3">1,412 ms</span>
-                    </div>
-
-                    <div class="tree-node flex items-center justify-between rounded-lg border border-transparent hover:border-[#1f2937] hover:bg-[#161f32] px-3 py-2 cursor-pointer transition" data-node="delta">
-                      <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-gray-600">•</span>
-                        <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">STATE_DELTA</span>
-                        <span class="truncate text-gray-300">3 RFC 6902 ops applied</span>
-                      </div>
-                      <span class="shrink-0 text-gray-400 ml-3">evt #51</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Selected Node Detail Bar -->
-          <div id="node-detail" class="mt-4 rounded-lg border border-[#1f2937] bg-[#0b0f17] p-3 text-[11px] text-gray-300">
-            <span class="text-cyan-400 font-semibold">Selected:</span> RUN_STARTED · runId=<span class="text-gray-100">run_9ee2a37c</span> · threadId=<span class="text-gray-100">thr_ev_2026</span> · transport=<span class="text-emerald-400">sse</span>
-          </div>
-        </div>
-
-        <!-- Tab 2: Messages -->
-        <div id="panel-messages" class="tab-panel hidden p-4 sm:p-5 space-y-4">
-          <!-- User Turn -->
-          <div class="rounded-lg border border-[#1f2937] bg-[#0b0f17] p-3.5">
-            <div class="mb-1.5 flex items-center justify-between text-[11px] font-mono">
-              <span class="font-semibold text-cyan-300">USER</span>
-              <span class="text-gray-500">16:43:47</span>
-            </div>
-            <p class="text-sm text-gray-200">Research market trends for electric vehicles and outline 3 sub-tasks.</p>
-          </div>
-
-          <!-- Assistant Turn with Reasoning + Tool Call -->
-          <div class="rounded-lg border border-[#1f2937] bg-[#0b0f17] p-4 space-y-3">
-            <div class="flex items-center justify-between text-[11px] font-mono">
-              <span class="font-semibold text-emerald-400">ASSISTANT · Researcher</span>
-              <span class="text-gray-500">stitched from 48 chunks</span>
-            </div>
-
-            <!-- Collapsible Reasoning -->
-            <details class="rounded-md border border-[#1f2937] bg-[#111827] px-3 py-2 text-xs text-gray-400">
-              <summary class="cursor-pointer font-mono text-[11px] text-gray-300 hover:text-white">
-                Reasoning block (collapsed) · 214 tokens
-              </summary>
-              <p class="mt-2 leading-relaxed text-gray-400">
-                First, call <code class="text-cyan-300">search_ev_trends</code> to collect current demand, supply, and policy drivers across China, Europe, and the US, then synthesize 3 actionable sub-tasks into state.
-              </p>
-            </details>
-
-            <!-- Tool Call Card -->
-            <div class="rounded-lg border border-amber-500/25 bg-[#111827] overflow-hidden">
-              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#1f2937] bg-[#0f1623] px-3 py-2 font-mono text-[11px]">
-                <div class="flex items-center gap-2">
-                  <span class="text-amber-300 font-semibold">TOOL_CALL_ARGS</span>
-                  <span class="text-gray-300">search_ev_trends</span>
-                  <span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">VALID JSON</span>
-                </div>
-                <button onclick="jumpToToolEvent()" class="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-300 hover:bg-cyan-500/20 transition cursor-pointer">
-                  Jump to Event →
-                </button>
-              </div>
-              <pre class="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-gray-300"><code>{
-  <span class="text-cyan-300">"query"</span>: <span class="text-emerald-300">"global EV market trends 2026 demand policy LFP"</span>,
-  <span class="text-cyan-300">"regions"</span>: [<span class="text-emerald-300">"CN"</span>, <span class="text-emerald-300">"EU"</span>, <span class="text-emerald-300">"US"</span>],
-  <span class="text-cyan-300">"max_results"</span>: <span class="text-amber-300">5</span>
-}</code></pre>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tab 3: State Delta Viewer (Time-Travel Scrubber) -->
-        <div id="panel-state" class="tab-panel hidden p-4 sm:p-5 space-y-4">
-          <!-- Scrubber Controls -->
-          <div class="flex flex-col gap-3 rounded-lg border border-[#1f2937] bg-[#0b0f17] p-3.5">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-2">
-                <button id="btn-prev" class="rounded border border-[#1f2937] bg-[#111827] px-2.5 py-1 font-mono text-xs text-gray-200 hover:border-cyan-500/40 disabled:opacity-40 cursor-pointer">Prev</button>
-                <button id="btn-next" class="rounded border border-[#1f2937] bg-[#111827] px-2.5 py-1 font-mono text-xs text-gray-200 hover:border-cyan-500/40 disabled:opacity-40 cursor-pointer">Next</button>
-                <span id="frame-label" class="ml-1 font-mono text-xs text-gray-300">Frame 1 of 4</span>
-              </div>
-
-              <!-- Toggle for Implicit Baseline Demo -->
-              <label class="inline-flex items-center gap-2 font-mono text-[11px] text-amber-300 cursor-pointer select-none">
-                <input id="toggle-missing-snapshot" type="checkbox" class="h-3.5 w-3.5 accent-amber-400 rounded cursor-pointer" />
-                <span>Simulate missing STATE_SNAPSHOT (implicit {} baseline)</span>
-              </label>
-            </div>
-
-            <input id="state-slider" type="range" min="0" max="3" value="0" class="scrubber w-full" />
-          </div>
-
-          <!-- Missing Snapshot Warning Banner -->
-          <div id="implicit-warning" class="hidden rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 font-mono text-xs text-amber-300">
-            ⚠ Event #51: STATE_DELTA arrived before a STATE_SNAPSHOT. Initialized implicit empty baseline <code class="text-white">{}</code> so patches can apply cleanly.
-          </div>
-
-          <!-- Split Panes: Patch Operations | Reconstructed State -->
-          <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <!-- Left Pane: Patch Operations -->
-            <div class="lg:col-span-5 rounded-lg border border-[#1f2937] bg-[#0b0f17] overflow-hidden">
-              <div class="flex items-center justify-between border-b border-[#1f2937] bg-[#0f1623] px-3.5 py-2 font-mono text-[11px] text-gray-300">
-                <span>Patch Operations</span>
-                <span id="ops-count" class="text-gray-500">BASELINE</span>
-              </div>
-              <div id="patch-ops-list" class="p-3.5 space-y-2.5 font-mono text-xs">
-                <!-- Populated dynamically by JS -->
-              </div>
-            </div>
-
-            <!-- Right Pane: Reconstructed State -->
-            <div class="lg:col-span-7 rounded-lg border border-[#1f2937] bg-[#0b0f17] overflow-hidden">
-              <div class="flex items-center justify-between border-b border-[#1f2937] bg-[#0f1623] px-3.5 py-2 font-mono text-[11px] text-gray-300">
-                <span>Reconstructed State</span>
-                <span class="text-emerald-400">RFC 6902 Immutable Frame</span>
-              </div>
-              <pre id="state-json-view" class="overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-gray-200"></pre>
-            </div>
-          </div>
+        <div class="actions" style="margin:0">
+          <button class="btn" id="copy-playwright">Copy Playwright Mock</button>
+          <button class="btn" id="copy-msw">Copy MSW Handler</button>
         </div>
       </div>
+      <div class="sim-body" id="sim-output"></div>
     </section>
 
-    <!-- 4. Features Grid -->
-    <section id="features" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 border-t border-[#1f2937]">
-      <div class="max-w-2xl mb-10">
-        <p class="font-mono text-xs uppercase tracking-wider text-cyan-400">Capabilities</p>
-        <h2 class="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">Everything you need to trace live agentic streams</h2>
-        <p class="mt-2 text-sm text-gray-400 sm:text-base">Stop scrolling through hundreds of raw <code class="font-mono text-gray-300">text/event-stream</code> chunks inside Chrome's Network tab.</p>
+    <section id="features" class="grid">
+      <div class="feat">
+        <h3>Passive CDP Capture</h3>
+        <p>Attach on demand to inspect <code>text/event-stream</code> frames across runs and subagents with zero SDK hooks.</p>
       </div>
-
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <!-- Card 1 -->
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5 hover:border-cyan-500/30 transition">
-          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-400">
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"/></svg>
-          </div>
-          <h3 class="text-sm font-semibold text-white">Passive CDP Capture</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Attaches via <code class="font-mono text-xs text-gray-300">chrome.debugger</code> with zero app-code changes. Connect and disconnect on demand for any tab.</p>
-        </div>
-
-        <!-- Card 2 -->
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5 hover:border-cyan-500/30 transition">
-          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400">
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h10M4 18h6"/></svg>
-          </div>
-          <h3 class="text-sm font-semibold text-white">Hierarchical Execution Tree</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Groups flat SSE events into nested runs, steps, subagents, and tool calls with roll-up durations and status badges.</p>
-        </div>
-
-        <!-- Card 3 -->
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5 hover:border-cyan-500/30 transition">
-          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400">
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
-          </div>
-          <h3 class="text-sm font-semibold text-white">Messages & Tool-Call Stitching</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Reassembles fragmented text, reasoning blocks, and split <code class="font-mono text-xs text-gray-300">TOOL_CALL_ARGS</code> per <code class="font-mono text-xs text-gray-300">toolCallId</code> with JSON validation.</p>
-        </div>
-
-        <!-- Card 4 -->
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5 hover:border-cyan-500/30 transition">
-          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-400">
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          </div>
-          <h3 class="text-sm font-semibold text-white">RFC 6902 State Time-Travel</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Scrub immutable state checkpoints forward and back. Handles missing initial snapshots with an implicit <code class="font-mono text-xs text-gray-300">{}</code> baseline fallback.</p>
-        </div>
-
-        <!-- Card 5 -->
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5 hover:border-cyan-500/30 transition">
-          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-400">
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
-          </div>
-          <h3 class="text-sm font-semibold text-white">Deterministic Playwright & MSW Exports</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Capture a flaky live streaming failure once and turn it into a repeatable Playwright mock or MSW handler in one click.</p>
-        </div>
-
-        <!-- Card 6 -->
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5 hover:border-cyan-500/30 transition">
-          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-rose-500/10 text-rose-400">
-            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-          </div>
-          <h3 class="text-sm font-semibold text-white">Local-First Secret Redaction</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Scrubs authorization headers, tokens, and secret-like keys locally on your machine before storing or exporting fixtures.</p>
-        </div>
+      <div class="feat">
+        <h3>Transcript &amp; Tool Stitching</h3>
+        <p>Reassemble fragmented assistant chunks, reasoning blocks, and <code>TOOL_CALL_ARGS</code> JSON with Jump to Event.</p>
       </div>
-    </section>
-
-    <!-- 5. 30-Second Quickstart -->
-    <section id="quickstart" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 border-t border-[#1f2937]">
-      <div class="max-w-2xl mb-10">
-        <p class="font-mono text-xs uppercase tracking-wider text-cyan-400">Quickstart</p>
-        <h2 class="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">Running in 30 seconds</h2>
-        <p class="mt-2 text-sm text-gray-400">No backend required to test—includes a built-in sample run right inside the panel.</p>
+      <div class="feat">
+        <h3>RFC 6902 Time-Travel</h3>
+        <p>Scrub snapshots and patches safely—synthesizing an implicit <code>{}</code> baseline when deltas arrive early.</p>
       </div>
-
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5">
-          <span class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-cyan-500/30 bg-cyan-500/10 font-mono text-xs font-semibold text-cyan-300">1</span>
-          <h3 class="mt-4 text-sm font-semibold text-white">Download the unpacked ZIP</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Grab the latest early-access release archive from GitHub Releases and unzip it locally.</p>
-        </div>
-
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5">
-          <span class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-cyan-500/30 bg-cyan-500/10 font-mono text-xs font-semibold text-cyan-300">2</span>
-          <h3 class="mt-4 text-sm font-semibold text-white">Load in Chrome Extensions</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Open <code class="font-mono text-xs text-gray-200">chrome://extensions</code>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</p>
-        </div>
-
-        <div class="rounded-xl border border-[#1f2937] bg-[#111827] p-5">
-          <span class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-cyan-500/30 bg-cyan-500/10 font-mono text-xs font-semibold text-cyan-300">3</span>
-          <h3 class="mt-4 text-sm font-semibold text-white">Inspect or Load Sample Run</h3>
-          <p class="mt-1.5 text-sm leading-relaxed text-gray-400">Open DevTools → <strong>AG-UI</strong> tab and click <strong>Load Sample Run</strong>, or click <strong>Attach</strong> on a live AG-UI stream.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 6. Core Concepts Reference -->
-    <section id="concepts" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 border-t border-[#1f2937]">
-      <div class="max-w-2xl mb-10">
-        <p class="font-mono text-xs uppercase tracking-wider text-cyan-400">Concepts</p>
-        <h2 class="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">Core protocol & architecture building blocks</h2>
-      </div>
-
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div class="rounded-lg border border-[#1f2937] bg-[#111827] p-4">
-          <h3 class="font-mono text-xs font-semibold text-cyan-300">AG-UI 1.0</h3>
-          <p class="mt-1.5 text-sm text-gray-400">Event specification for agent UIs defining lifecycle, message, tool-call, and state update frames.</p>
-        </div>
-        <div class="rounded-lg border border-[#1f2937] bg-[#111827] p-4">
-          <h3 class="font-mono text-xs font-semibold text-cyan-300">SSE (Server-Sent Events)</h3>
-          <p class="mt-1.5 text-sm text-gray-400">One-way HTTP stream that sends incremental text frames from server to client over time.</p>
-        </div>
-        <div class="rounded-lg border border-[#1f2937] bg-[#111827] p-4">
-          <h3 class="font-mono text-xs font-semibold text-cyan-300">CDP (Chrome DevTools Protocol)</h3>
-          <p class="mt-1.5 text-sm text-gray-400">Low-level browser debugging interface used by <code class="font-mono text-xs text-gray-300">chrome.debugger</code> for passive network capture.</p>
-        </div>
-        <div class="rounded-lg border border-[#1f2937] bg-[#111827] p-4">
-          <h3 class="font-mono text-xs font-semibold text-cyan-300">RFC 6902 JSON Patch</h3>
-          <p class="mt-1.5 text-sm text-gray-400">Standard list of incremental mutation ops: <code class="font-mono text-xs text-gray-300">add</code>, <code class="font-mono text-xs text-gray-300">remove</code>, <code class="font-mono text-xs text-gray-300">replace</code>, <code class="font-mono text-xs text-gray-300">move</code>, <code class="font-mono text-xs text-gray-300">copy</code>, <code class="font-mono text-xs text-gray-300">test</code>.</p>
-        </div>
-        <div class="rounded-lg border border-[#1f2937] bg-[#111827] p-4">
-          <h3 class="font-mono text-xs font-semibold text-cyan-300">RFC 6901 JSON Pointer</h3>
-          <p class="mt-1.5 text-sm text-gray-400">Path syntax addressing nested keys, supporting <code class="font-mono text-xs text-gray-300">~0</code> (<code class="font-mono text-xs">~</code>), <code class="font-mono text-xs text-gray-300">~1</code> (<code class="font-mono text-xs">/</code>), and <code class="font-mono text-xs text-gray-300">/-</code> array append.</p>
-        </div>
-        <div class="rounded-lg border border-[#1f2937] bg-[#111827] p-4">
-          <h3 class="font-mono text-xs font-semibold text-cyan-300">Pure src/lib/ Architecture</h3>
-          <p class="mt-1.5 text-sm text-gray-400">Parsing, tree building, and patching stay free of <code class="font-mono text-xs text-gray-300">chrome.*</code> APIs for fast Vitest unit testing.</p>
-        </div>
+      <div class="feat">
+        <h3>Deterministic Mocks</h3>
+        <p>Export scrubbed fixtures to Playwright or MSW locally while keeping headers and secrets on your machine.</p>
       </div>
     </section>
   </main>
 
-  <!-- 7. Footer -->
-  <footer class="border-t border-[#1f2937] bg-[#090d14]">
-    <div class="mx-auto flex max-w-6xl flex-col sm:flex-row items-start sm:items-center justify-between gap-4 px-4 py-8 sm:px-6 text-xs text-gray-500">
-      <div>
-        <p class="font-medium text-gray-300">AG-UI Inspector · MIT License</p>
-        <p class="mt-1 font-mono text-[11px] text-gray-500">v0.2 Roadmap: TTFT Waterfall · Spec Linter Rules · LangGraph / A2A Adapters</p>
-      </div>
-      <a href="#quickstart" class="inline-flex items-center gap-1.5 rounded-lg border border-[#1f2937] bg-[#111827] px-3 py-1.5 text-xs font-medium text-gray-300 hover:border-amber-400/40 hover:text-white transition">
-        <span class="text-amber-400">★</span>
-        <span>Star on GitHub</span>
-      </a>
-    </div>
+  <footer class="container">
+    <span>MIT Open Source • <a href="https://github.com/akshaypalekar15/ag-ui-inspector" target="_blank" rel="noopener">akshaypalekar15/ag-ui-inspector</a></span>
+    <span>
+      <a href="https://github.com/akshaypalekar15/ag-ui-inspector/releases" target="_blank" rel="noopener">Releases</a> ·
+      <a href="https://github.com/akshaypalekar15/ag-ui-inspector/issues" target="_blank" rel="noopener">Issues</a>
+    </span>
   </footer>
 
-  <!-- Interactive Logic -->
+  <div class="toast" id="toast"></div>
+
   <script>
-    // --- Toast Notification Helper ---
-    let toastTimer;
-    function showToast(msg) {
-      const toast = document.getElementById('toast');
-      const toastMsg = document.getElementById('toast-message');
-      toastMsg.textContent = msg;
-      toast.classList.remove('hidden');
-      requestAnimationFrame(() => {
-        toast.classList.remove('translate-y-2', 'opacity-0');
-      });
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => {
-        toast.classList.add('translate-y-2', 'opacity-0');
-        setTimeout(() => toast.classList.add('hidden'), 300);
-      }, 3200);
-    }
-
-    function copyMock(type) {
-      const sample = type === 'playwright'
-        ? "await page.route('**/api/copilotkit', (route) => route.fulfill({ contentType: 'text/event-stream', body: aguiStream }));"
-        : "http.post('/api/copilotkit', () => new HttpResponse(aguiStream, { headers: { 'Content-Type': 'text/event-stream' } }))";
-      // Safe fallback copy compatible with iframes
-      const ta = document.createElement('textarea');
-      ta.value = sample;
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); } catch (e) {}
-      document.body.removeChild(ta);
-      showToast('Copied mock to clipboard! If AG-UI Inspector saved you time, leave a ★ on GitHub.');
-    }
-
-    // --- Tab Switching ---
-    function switchTab(target) {
-      document.querySelectorAll('.tab-btn').forEach(btn => {
-        const isActive = btn.dataset.tab === target;
-        btn.classList.toggle('text-cyan-400', isActive);
-        btn.classList.toggle('text-gray-400', !isActive);
-        const indicator = btn.querySelector('.tab-indicator');
-        indicator.classList.toggle('bg-cyan-400', isActive);
-        indicator.classList.toggle('bg-transparent', !isActive);
-      });
-      document.querySelectorAll('.tab-panel').forEach(panel => {
-        panel.classList.toggle('hidden', panel.id !== 'panel-' + target);
-      });
-    }
-
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-    });
-
-    // --- Execution Tree Interactions ---
-    const nodeDetails = {
-      run: 'RUN_STARTED · runId=run_9ee2a37c · threadId=thr_ev_2026 · transport=sse',
-      step: 'STEP_STARTED · step=Researcher · parentRunId=run_9ee2a37c · duration=7,820 ms',
-      tool: 'TOOL_CALL_START · toolCallId=call_8841a · name=search_ev_trends · status=200 OK',
-      delta: 'STATE_DELTA · event=#51 · ops=3 (add, replace, remove) · RFC 6902 valid'
-    };
-
-    document.querySelectorAll('.tree-node').forEach(node => {
-      node.addEventListener('click', () => {
-        document.querySelectorAll('.tree-node').forEach(n => {
-          n.classList.remove('border-cyan-500/40', 'bg-cyan-500/10');
-          n.classList.add('border-transparent');
-        });
-        node.classList.add('border-cyan-500/40', 'bg-cyan-500/10');
-        node.classList.remove('border-transparent');
-        const detail = document.getElementById('node-detail');
-        detail.innerHTML = `<span class="text-cyan-400 font-semibold">Selected:</span> ${nodeDetails[node.dataset.node]}`;
-      });
-    });
-
-    function toggleBranch(event, id) {
-      event.stopPropagation();
-      const el = document.getElementById(id);
-      const isHidden = el.classList.toggle('hidden');
-      event.currentTarget.textContent = isHidden ? '▸' : '▾';
-    }
-
-    function jumpToToolEvent() {
-      switchTab('tree');
-      const toolNode = document.getElementById('node-tool-call');
-      if (toolNode) toolNode.click();
-    }
-
-    // --- State Time-Travel Scrubber Data ---
-    const frames = [
-      {
-        label: 'BASELINE',
-        ops: [],
-        state: {
-          status: 'idle',
-          topic: 'electric vehicles',
-          subtasks: [],
-          draft: true
-        },
-        highlight: {}
-      },
-      {
-        label: '1 op',
-        ops: [{ op: 'REPLACE', path: '/status', value: '"idle" → "researching"' }],
-        state: {
-          status: 'researching',
-          topic: 'electric vehicles',
-          subtasks: [],
-          draft: true
-        },
-        highlight: { status: 'amber' }
-      },
-      {
-        label: '2 ops',
-        ops: [
-          { op: 'ADD', path: '/subtasks/-', value: '"Analyze China/EU/US demand"' },
-          { op: 'ADD', path: '/subtasks/-', value: '"Compare LFP battery supply"' }
-        ],
-        state: {
-          status: 'researching',
-          topic: 'electric vehicles',
-          subtasks: [
-            'Analyze China/EU/US demand',
-            'Compare LFP battery supply'
-          ],
-          draft: true
-        },
-        highlight: { subtasks: 'emerald' }
-      },
-      {
-        label: '2 ops',
-        ops: [
-          { op: 'REPLACE', path: '/status', value: '"researching" → "complete"' },
-          { op: 'REMOVE', path: '/draft', value: 'deleted' }
-        ],
-        state: {
-          status: 'complete',
-          topic: 'electric vehicles',
-          subtasks: [
-            'Analyze China/EU/US demand',
-            'Compare LFP battery supply'
-          ]
-        },
-        highlight: { status: 'amber' }
-      }
+    const REPO_URL = "https://github.com/akshaypalekar15/ag-ui-inspector";
+    const stateFrames = [
+      { label: "Frame 1 (Implicit {})", warning: "No STATE_SNAPSHOT yet — implicit {} baseline", doc: {} },
+      { label: "Frame 2 (STATE_DELTA)", warning: null, doc: { plan: ["search_docs"], status: "running" } },
+      { label: "Frame 3 (STATE_SNAPSHOT)", warning: null, doc: { plan: ["search_docs", "draft_answer"], status: "complete" } }
     ];
+    let activeTab = "tree";
+    let frameIndex = 0;
 
-    const opBadgeStyle = {
-      BASELINE: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
-      ADD: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-      REPLACE: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-      REMOVE: 'bg-rose-500/15 text-rose-400 border-rose-500/30'
-    };
+    const out = document.getElementById("sim-output");
+    const toast = document.getElementById("toast");
 
-    const slider = document.getElementById('state-slider');
-    const btnPrev = document.getElementById('btn-prev');
-    const btnNext = document.getElementById('btn-next');
-    const frameLabel = document.getElementById('frame-label');
-    const opsCount = document.getElementById('ops-count');
-    const opsList = document.getElementById('patch-ops-list');
-    const stateJsonView = document.getElementById('state-json-view');
-    const toggleMissing = document.getElementById('toggle-missing-snapshot');
-    const implicitWarning = document.getElementById('implicit-warning');
-
-    function renderStateFrame(index) {
-      const f = frames[index];
-      const missingMode = toggleMissing.checked;
-
-      slider.value = index;
-      frameLabel.textContent = `Frame ${index + 1} of ${frames.length}`;
-      btnPrev.disabled = index === 0;
-      btnNext.disabled = index === frames.length - 1;
-      implicitWarning.classList.toggle('hidden', !missingMode);
-
-      // Render Ops List
-      if (index === 0 && !missingMode) {
-        opsCount.textContent = 'BASELINE';
-        opsList.innerHTML = `
-          <div class="rounded-md border border-cyan-500/25 bg-cyan-500/5 p-3">
-            <span class="inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${opBadgeStyle.BASELINE}">BASELINE</span>
-            <p class="mt-2 text-gray-300">STATE_SNAPSHOT initialized 4 top-level keys.</p>
-          </div>
-        `;
-      } else if (index === 0 && missingMode) {
-        opsCount.textContent = 'IMPLICIT {}';
-        opsList.innerHTML = `
-          <div class="rounded-md border border-amber-500/25 bg-amber-500/5 p-3">
-            <span class="inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${opBadgeStyle.REPLACE}">IMPLICIT BASELINE</span>
-            <p class="mt-2 text-gray-300">No STATE_SNAPSHOT received. Started from <code class="text-white">{}</code> to keep scrubbing alive.</p>
-          </div>
-        `;
-      } else {
-        opsCount.textContent = f.label;
-        opsList.innerHTML = f.ops.map(o => `
-          <div class="rounded-md border border-[#1f2937] bg-[#111827] p-2.5">
-            <div class="flex items-center gap-2">
-              <span class="rounded border px-1.5 py-0.5 text-[10px] font-semibold ${opBadgeStyle[o.op]}">${o.op}</span>
-              <span class="text-cyan-300 break-all">${o.path}</span>
-            </div>
-            <p class="mt-1.5 text-[11px] text-gray-400 break-all">${o.value}</p>
-          </div>
-        `).join('');
-      }
-
-      // Render JSON with highlighted changed top-level keys
-      const obj = (index === 0 && missingMode) ? {} : f.state;
-      const rawLines = JSON.stringify(obj, null, 2).split('\n');
-      stateJsonView.innerHTML = rawLines.map(line => {
-        for (const [key, color] of Object.entries(f.highlight)) {
-          if (line.trim().startsWith(`"${key}":`)) {
-            const cls = color === 'emerald'
-              ? 'bg-emerald-500/15 text-emerald-300'
-              : 'bg-amber-500/15 text-amber-200';
-            return `<span class="block rounded px-1 -mx-1 ${cls}">${line}</span>`;
-          }
-        }
-        return `<span class="block">${line}</span>`;
-      }).join('');
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
     }
 
-    slider.addEventListener('input', (e) => renderStateFrame(Number(e.target.value)));
-    btnPrev.addEventListener('click', () => renderStateFrame(Math.max(0, Number(slider.value) - 1)));
-    btnNext.addEventListener('click', () => renderStateFrame(Math.min(frames.length - 1, Number(slider.value) + 1)));
-    toggleMissing.addEventListener('change', () => renderStateFrame(Number(slider.value)));
+    function render() {
+      if (activeTab === "tree") {
+        out.innerHTML = `
+          <div class="card">
+            <div class="row"><strong>RUN run_94a</strong><span class="badge">612ms</span></div>
+            <div class="card" style="margin-top:10px">
+              <div class="row"><span>STEP retrieve_context</span><span class="badge">190ms</span></div>
+              <pre>TOOL_CALL tool_1 · search_docs({"query":"ag-ui state delta"})</pre>
+            </div>
+            <div class="card">
+              <div class="row"><span>STEP synthesize_reply</span><span class="badge">422ms</span></div>
+              <pre>TEXT_MESSAGE_CONTENT · stitched 14 SSE chunks</pre>
+            </div>
+          </div>`;
+      } else if (activeTab === "messages") {
+        out.innerHTML = `
+          <div class="card">
+            <div class="row">
+              <strong>Assistant Turn</strong>
+              <button class="btn" onclick="activeTab='state'; setActiveTabBtn('state'); render();">Jump to Event #3</button>
+            </div>
+            <p style="margin:8px 0 0;color:#cbd5e1">Parsed tool arguments and stitched the final response cleanly.</p>
+            <pre>{"toolCallId":"tool_1","args":{"query":"ag-ui state delta"},"validJson":true}</pre>
+          </div>`;
+      } else {
+        const current = stateFrames[frameIndex];
+        out.innerHTML = `
+          <div class="row" style="margin-bottom:12px">
+            <label for="frame-range">Scrub timeline: <strong>${current.label}</strong></label>
+            <input id="frame-range" type="range" min="0" max="${stateFrames.length - 1}" value="${frameIndex}" />
+          </div>
+          ${current.warning ? `<div class="card"><span class="badge warn">${current.warning}</span></div>` : ""}
+          <pre>${JSON.stringify(current.doc, null, 2)}</pre>`;
+        document.getElementById("frame-range").addEventListener("input", (e) => {
+          frameIndex = Number(e.target.value);
+          render();
+        });
+      }
+    }
 
-    // Initial render
-    renderStateFrame(0);
+    function setActiveTabBtn(name) {
+      document.querySelectorAll(".tab").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === name);
+      });
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.tab;
+        setActiveTabBtn(activeTab);
+        render();
+      });
+    });
+
+    document.getElementById("copy-playwright").addEventListener("click", () => {
+      navigator.clipboard?.writeText(`// Fixture from ${REPO_URL}\nawait page.route('**/ag-ui', r => r.fulfill({ status: 200, body: 'data: {"type":"RUN_FINISHED"}\\n\\n' }));`);
+      showToast("Copied Playwright mock fixture");
+    });
+
+    document.getElementById("copy-msw").addEventListener("click", () => {
+      navigator.clipboard?.writeText(`// MSW handler from ${REPO_URL}\nhttp.get('/ag-ui', () => new HttpResponse('data: {"type":"RUN_FINISHED"}\\n\\n', { headers: { 'Content-Type': 'text/event-stream' } }))`);
+      showToast("Copied MSW SSE handler");
+    });
+
+    render();
   </script>
 </body>
 </html>
