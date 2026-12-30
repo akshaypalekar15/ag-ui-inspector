@@ -19,6 +19,7 @@ interface PendingDelta {
 }
 
 const portTabs = new Map<chrome.runtime.Port, number>();
+const recordingPorts = new Map<chrome.runtime.Port, { origin?: string }>();
 const pendingByTab = new Map<number, PendingDelta>();
 const resetTabs = new Set<number>();
 let broadcastTimer: number | undefined;
@@ -138,10 +139,55 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function stopRecording(port: chrome.runtime.Port, tabId: number): void {
+  if (!recordingPorts.delete(port)) return;
+  if (![...recordingPorts].some(([other, grant]) => grant.origin && portTabs.get(other) === tabId)) {
+    store.setRecording(tabId, false);
+  }
+}
+
+async function enableRecording(port: chrome.runtime.Port, tabId: number): Promise<void> {
+  // A navigation, disconnect or later toggle invalidates this pending lookup.
+  const grant: { origin?: string } = {};
+  recordingPorts.set(port, grant);
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (recordingPorts.get(port) !== grant) return;
+  if (!tab?.url || !isInspectablePage(tab.url)) {
+    stopRecording(port, tabId);
+    port.postMessage({ type: "recording", enabled: false } satisfies BackgroundToPanel);
+    return;
+  }
+  grant.origin = new URL(tab.url).origin;
+  store.setRecording(tabId, true);
+  port.postMessage({ type: "recording", enabled: true } satisfies BackgroundToPanel);
+}
+
 async function handleMessage(port: chrome.runtime.Port, message: PanelToBackground): Promise<void> {
+  const previous = portTabs.get(port);
+  if (previous !== undefined && previous !== message.tabId) stopRecording(port, previous);
   portTabs.set(port, message.tabId);
   await store.ready();
   if (portTabs.get(port) !== message.tabId) return;
+
+  if (message.type === "record-chunks") {
+    if (message.enabled) {
+      await enableRecording(port, message.tabId);
+    } else {
+      stopRecording(port, message.tabId);
+      port.postMessage({ type: "recording", enabled: false } satisfies BackgroundToPanel);
+    }
+    return;
+  }
+  if (message.type === "export-chunks") {
+    try {
+      if (!recordingPorts.get(port)?.origin) throw new Error("Enable raw recording first.");
+      const jsonl = store.exportChunks(message.tabId, message.runId);
+      port.postMessage({ type: "chunk-export", jsonl } satisfies BackgroundToPanel);
+    } catch (error) {
+      port.postMessage({ type: "chunk-error", message: errorMessage(error) } satisfies BackgroundToPanel);
+    }
+    return;
+  }
 
   if (message.type === "initialize") {
     sendState(message.tabId);
@@ -154,6 +200,7 @@ async function handleMessage(port: chrome.runtime.Port, message: PanelToBackgrou
     } else if (message.type === "detach") {
       await capture.detach(message.tabId);
     } else if (message.type === "clear") {
+      capture.clearDecoders(message.tabId);
       store.clear(message.tabId);
     } else if (message.type === "dismiss-error") {
       store.clearError(message.tabId);
@@ -179,6 +226,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
   port.onDisconnect.addListener(() => {
     const tabId = portTabs.get(port);
+    if (tabId !== undefined) stopRecording(port, tabId);
     portTabs.delete(port);
     if (tabId !== undefined && !hasInspector(tabId)) {
       void capture.detach(tabId).catch(() => undefined);
@@ -191,11 +239,23 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   capture.forget(tabId);
   store.clear(tabId);
   for (const [port, portTabId] of portTabs) {
-    if (portTabId === tabId) portTabs.delete(port);
+    if (portTabId === tabId) {
+      stopRecording(port, tabId);
+      portTabs.delete(port);
+    }
   }
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const url = changeInfo.url ?? (changeInfo.status === "loading" ? tab?.url : undefined);
+  if (url) {
+    const origin = isInspectablePage(url) ? new URL(url).origin : null;
+    for (const [port, grant] of recordingPorts) {
+      if (portTabs.get(port) !== tabId || grant.origin === origin) continue;
+      stopRecording(port, tabId);
+      port.postMessage({ type: "recording", enabled: false } satisfies BackgroundToPanel);
+    }
+  }
   if (changeInfo.url && !isInspectablePage(changeInfo.url)) {
     void capture.detach(tabId).catch(() => undefined);
   }

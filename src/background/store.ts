@@ -6,6 +6,7 @@ import {
   type AgUiEvent
 } from "../lib/agui";
 import { parseAgUiFrame, SseStreamDecoder, type SseParseResult } from "../lib/sse";
+import { ChunkRecorder, type ChunkInput } from "../lib/chunkTrace";
 import { redactHeaders, redactRawFrame, redactUrl, redactValue } from "../shared/redaction";
 import type {
   CapturedEvent,
@@ -55,6 +56,7 @@ interface TrackedRequest {
 }
 
 interface TabState {
+  recorder?: ChunkRecorder;
   tabId: number;
   attached: boolean;
   captureError?: string;
@@ -194,8 +196,11 @@ export class InspectorStore {
     const acceptsSse = headerValue(init.headers, "accept").includes("text/event-stream");
     const candidate = acceptsSse || (init.method === "POST" && looksLikeRunInput(input));
 
-    tab.requests.set(requestKey(sessionKey, requestId), {
-      key: requestKey(sessionKey, requestId),
+    const key = requestKey(sessionKey, requestId);
+    const replaced = tab.requests.get(key);
+    if (replaced) tab.recorder?.finish(replaced, false);
+    tab.requests.set(key, {
+      key,
       requestId,
       sessionKey,
       url: redactUrl(init.url),
@@ -245,12 +250,33 @@ export class InspectorStore {
     if (!request.candidate) await pending;
   }
 
+  setRecording(tabId: number, enabled: boolean): void {
+    const tab = this.getTab(tabId);
+    if (enabled) tab.recorder ??= new ChunkRecorder();
+    else tab.recorder = undefined;
+  }
+
+  exportChunks(tabId: number, runId: string): string {
+    const tab = this.getTab(tabId);
+    const run = tab.runs.find(item => item.id === runId);
+    if (!tab.recorder || !run) throw new Error("Select a recorded live run to export.");
+    return tab.recorder.export(run);
+  }
+
+  recordChunk(tabId: number, sessionKey: string, chunk: ChunkInput): void {
+    const recorder = this.getTab(tabId).recorder;
+    if (!recorder) return;
+    const request = this.getRequest(tabId, sessionKey, chunk.requestId);
+    if (request) recorder.append(request, chunk);
+  }
+
   markResponse(
     tabId: number,
     sessionKey: string,
     requestId: string,
     status: number,
-    contentType: string
+    contentType: string,
+    startMs = performance.now()
   ): void {
     const request = this.getRequest(tabId, sessionKey, requestId);
     if (!request || !request.candidate || request.finalized) return;
@@ -263,6 +289,7 @@ export class InspectorStore {
       request.transport = "sse";
       if (status === 200) {
         request.streamStarted = true;
+        this.getTab(tabId).recorder?.start(request, startMs);
         request.decoder = new SseStreamDecoder();
         this.emit(tabId, {});
         return;
@@ -390,6 +417,7 @@ export class InspectorStore {
 
   endCapture(tabId: number): void {
     const tab = this.getTab(tabId);
+    for (const request of tab.requests.values()) tab.recorder?.finish(request, false);
     tab.requests.clear();
     for (const run of tab.runs) {
       if (run.statusLabel !== "running") continue;
@@ -402,7 +430,7 @@ export class InspectorStore {
     }
   }
 
-  async finalizeRequest(tabId: number, sessionKey: string, requestId: string): Promise<void> {
+  async finalizeRequest(tabId: number, sessionKey: string, requestId: string, failed = false): Promise<void> {
     const request = this.getRequest(tabId, sessionKey, requestId);
     if (!request || request.finalized) return;
     if (request.pendingInput) {
@@ -416,7 +444,8 @@ export class InspectorStore {
       : { events: [] as CapturedEvent[], diagnostics: [] as Diagnostic[] };
     const diagnostics = [...consumed.diagnostics];
     const events = [...consumed.events];
-    this.getTab(tabId).requests.delete(request.key);
+    const tab = this.getTab(tabId);
+    tab.requests.delete(request.key);
     let run = consumed.run ?? this.findRunForRequest(tabId, request);
 
     if (!run && request.candidate && request.status !== undefined && request.transport !== "unknown") {
@@ -435,6 +464,7 @@ export class InspectorStore {
     }
 
     if (!run) {
+      tab.recorder?.finish(request, false);
       this.emit(tabId, { events, diagnostics });
       return;
     }
@@ -467,6 +497,8 @@ export class InspectorStore {
       }
     }
 
+    const terminal = run.statusLabel === "finished" || run.statusLabel === "error";
+    tab.recorder?.finish(request, !failed && terminal);
     this.emit(tabId, { run, events, diagnostics });
   }
 
@@ -496,6 +528,7 @@ export class InspectorStore {
 
   clear(tabId: number): void {
     const tab = this.getTab(tabId);
+    if (tab.recorder) tab.recorder = new ChunkRecorder();
     tab.requests.clear();
     tab.runs = [];
     tab.runByKey.clear();
@@ -683,12 +716,14 @@ export class InspectorStore {
       dropWarned: false
     };
 
+    tab.recorder?.link(request, run);
     tab.runs.unshift(run);
     tab.runByKey.set(key, run);
 
     while (tab.runs.length > MAX_RUNS) {
       const removed = tab.runs.pop();
       if (removed) {
+        tab.recorder?.release(removed);
         tab.runByKey.delete(removed.key);
         tab.pendingRemovedRunIds.push(removed.id);
       }
