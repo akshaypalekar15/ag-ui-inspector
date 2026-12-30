@@ -11,7 +11,7 @@ function renderClearedPanel(notice: string, captureError?: string): string {
       tabId: 42, attached: false, runs: [], diagnostics: [],
       totalEvents: 0, droppedEvents: 0, captureError
     },
-    connected: true, notice, notify: vi.fn(), send: vi.fn(), dismissNotice: vi.fn()
+    connected: true, recordChunks: false, notice, notify: vi.fn(), send: vi.fn(), dismissNotice: vi.fn()
   });
   return renderToStaticMarkup(<App tabId={42} />);
 }

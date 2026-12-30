@@ -3,6 +3,7 @@ import { observeInspectedTab } from "../panel/inspectedTab";
 import { registerInspectorMenu } from "../background/context-menu";
 import { CdpCapture } from "../background/cdp-capture";
 import { InspectorStore } from "../background/store";
+import { chunkErrorReducer } from "../panel/hooks/useInspectorPort";
 
 function browserEvent() {
   const listeners = new Set<(...args: any[]) => void>();
@@ -62,6 +63,86 @@ async function startWorker() {
 }
 
 describe("shared inspector capture", () => {
+  it("clears only the raw export error on success, Clear or recording reset", () => {
+    const error = chunkErrorReducer("", { type: "chunk-error", message: "Unavailable" });
+    expect(error).toBe("Unavailable");
+    expect(chunkErrorReducer(error, { type: "chunk-export", jsonl: "{}" })).toBe("");
+    expect(chunkErrorReducer(error, { type: "clear", tabId: 42 })).toBe("");
+    expect(chunkErrorReducer(error, { type: "recording", enabled: false })).toBe("");
+    expect(chunkErrorReducer(error, { type: "meta-updated", meta: { attached: true } })).toBe(error);
+  });
+
+  it("retains consent on reload and revokes it for both panels when the port changes", async () => {
+    const { browser, connect } = await startWorker();
+    const panels = [connect(42), connect(42)];
+    for (const panel of panels) panel.onMessage.emit({ type: "record-chunks", tabId: 42, enabled: true });
+    await vi.advanceTimersByTimeAsync(100);
+    browser.tabs.onUpdated.emit(42, { status: "loading" }, { url: "https://example.test/next" });
+    for (const panel of panels) {
+      expect(panel.postMessage).toHaveBeenCalledWith({ type: "recording", enabled: true });
+      expect(panel.postMessage).not.toHaveBeenCalledWith({ type: "recording", enabled: false });
+    }
+    browser.tabs.onUpdated.emit(42, { url: "https://example.test:8080/next" });
+    for (const panel of panels) {
+      expect(panel.postMessage).toHaveBeenLastCalledWith({ type: "recording", enabled: false });
+      panel.onMessage.emit({ type: "export-chunks", tabId: 42, runId: "run" });
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    for (const panel of panels) {
+      expect(panel.postMessage).toHaveBeenCalledWith({ type: "chunk-error", message: "Enable raw recording first." });
+    }
+  });
+
+  it("ignores a pending recording grant after cross-origin navigation", async () => {
+    const { browser, connect } = await startWorker();
+    const panel = connect(42);
+    await vi.advanceTimersByTimeAsync(100);
+    let finish!: (tab: object) => void;
+    browser.tabs.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    panel.onMessage.emit({ type: "record-chunks", tabId: 42, enabled: true });
+    await vi.advanceTimersByTimeAsync(1);
+    browser.tabs.onUpdated.emit(42, { url: "https://other.test/" });
+    finish({ url: "https://example.test/" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(panel.postMessage).toHaveBeenLastCalledWith({ type: "recording", enabled: false });
+  });
+
+  it("shares raw recording only with opted-in panels and purges it when the last recorder closes", async () => {
+    const { browser, connect } = await startWorker();
+    const recorder = connect(42);
+    const viewer = connect(42);
+    recorder.onMessage.emit({ type: "record-chunks", tabId: 42, enabled: true });
+    await vi.advanceTimersByTimeAsync(100);
+    const emit = (method: string, params: object) =>
+      browser.debugger.onEvent.emit({ tabId: 42 }, method, { requestId: "stream", ...params });
+    emit("Network.requestWillBeSent", {
+      request: { method: "GET", url: "https://example.test", headers: { accept: "text/event-stream" } }
+    });
+    emit("Network.responseReceived", { response: { status: 200, mimeType: "text/event-stream" } });
+    const data = btoa('data: {"type":"RUN_STARTED","runId":"one","threadId":"t","password":"private"}\n\n');
+    emit("Network.dataReceived", { data });
+    await vi.advanceTimersByTimeAsync(100);
+    const run = viewer.postMessage.mock.calls.find(([message]) => message.type === "run-updated")?.[0].run;
+    expect(run.runId).toBe("one");
+    const request = { type: "export-chunks", tabId: 42, runId: run.id };
+    viewer.onMessage.emit(request);
+    recorder.onMessage.emit(request);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(viewer.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "chunk-error" }));
+    expect(JSON.stringify(viewer.postMessage.mock.calls)).not.toContain(data);
+    expect(recorder.postMessage).toHaveBeenLastCalledWith({
+      type: "chunk-export", jsonl: expect.stringContaining(data)
+    });
+    recorder.onDisconnect.emit();
+    viewer.onMessage.emit({ type: "record-chunks", tabId: 42, enabled: true });
+    await vi.advanceTimersByTimeAsync(1);
+    viewer.onMessage.emit(request);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(viewer.postMessage).toHaveBeenLastCalledWith({
+      type: "chunk-error", message: expect.stringContaining("No CDP chunks")
+    });
+  });
+
   it("detaches only after the last panel for the tab closes", async () => {
     const { browser, connect } = await startWorker();
     const first = connect(42);
@@ -111,6 +192,45 @@ describe("shared inspector capture", () => {
 });
 
 describe("inspector entry points", () => {
+  it("orders a delayed buffered prefix before live bytes and EOF across a split UTF-8 character", async () => {
+    const browser = installBrowser();
+    const store = new InspectorStore(() => undefined);
+    const capture = new CdpCapture(store);
+    await capture.attach(42);
+    store.setRecording(42, true);
+    let resolvePrefix!: (value: { bufferedData: string }) => void;
+    browser.debugger.sendCommand.mockReturnValueOnce(new Promise(resolve => { resolvePrefix = resolve; }));
+    const emit = (method: string, params: object) =>
+      browser.debugger.onEvent.emit({ tabId: 42 }, method, { requestId: "req", ...params });
+    emit("Network.requestWillBeSent", {
+      request: { method: "GET", url: "https://example.test", headers: { accept: "text/event-stream" } }
+    });
+    emit("Network.responseReceived", { timestamp: 100, response: { status: 200, mimeType: "text/event-stream" } });
+    const event = 'data: {"type":"CUSTOM","password":"private","value":"🌍"}\n\n';
+    const bytes = new TextEncoder().encode(event);
+    const split = bytes.indexOf(0xf0) + 1;
+    const parts = [bytes.slice(0, 9), bytes.slice(9, split), bytes.slice(split)];
+    const encoded = parts.map(part => btoa(String.fromCharCode(...part)));
+    emit("Network.dataReceived", { timestamp: 100.0125, data: encoded[1] });
+    emit("Network.dataReceived", { timestamp: 100.064, data: encoded[2] });
+    emit("Network.loadingFinished", {});
+    resolvePrefix({ bufferedData: encoded[0] });
+    await settle();
+    const snapshot = store.snapshot(42);
+    const run = snapshot.runs[0];
+    expect(run.events[0].event.value).toBe("🌍");
+    expect(JSON.stringify(snapshot)).not.toContain("private");
+    expect(JSON.stringify(snapshot)).not.toContain(encoded[1]);
+    const lines = store.exportChunks(42, run.id).trim().split("\n");
+    expect(lines.map(line => JSON.parse(line))).toEqual(parts.map((part, i) => ({
+      requestId: "req", seq: i + 1, byteLength: part.length, tMs: [0, 12.5, 64][i],
+      base64: encoded[i], source: i === 0 ? "buffered" : "data", completion: "truncated"
+    })));
+    store.setRecording(42, false);
+    store.setRecording(42, true);
+    expect(() => store.exportChunks(42, run.id)).toThrow(/No CDP chunks/);
+  });
+
   it.each(["explicit", "browser"])("ends active runs on %s detach and preserves completed runs", async mode => {
     const browser = installBrowser();
     const store = new InspectorStore(() => undefined);

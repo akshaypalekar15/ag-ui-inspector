@@ -82,6 +82,8 @@ export interface StoreChange {
 }
 
 export type PanelToBackground =
+  | { type: "record-chunks"; tabId: number; enabled: boolean }
+  | { type: "export-chunks"; tabId: number; runId: string }
   | { type: "initialize"; tabId: number }
   | { type: "attach"; tabId: number }
   | { type: "detach"; tabId: number }
@@ -90,5 +92,8 @@ export type PanelToBackground =
   | { type: "request-state"; tabId: number };
 
 export type BackgroundToPanel =
+  | { type: "recording"; enabled: boolean }
+  | { type: "chunk-export"; jsonl: string }
+  | { type: "chunk-error"; message: string }
   | { type: "state"; state: InspectorState }
   | StateDelta;

@@ -27,8 +27,17 @@ function clampRunsWidth(width: number, workspaceWidth: number): number {
   return Math.min(maxWidth, Math.max(MIN_RUNS_WIDTH, width));
 }
 
+function downloadChunks(jsonl: string): void {
+  const url = URL.createObjectURL(new Blob([jsonl], { type: "application/x-ndjson" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `ag-ui-chunks-${Date.now()}.jsonl`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function App({ tabId }: { tabId: number }) {
-  const { state, connected, notice, notify, send, dismissNotice } = useInspectorPort(tabId);
+  const { state, connected, notice, notify, send, dismissNotice, recordChunks } = useInspectorPort(tabId, downloadChunks);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -313,6 +322,20 @@ export default function App({ tabId }: { tabId: number }) {
             />
             Include raw frames
           </label>
+          <label className="raw-toggle">
+            <input type="checkbox" checked={recordChunks} disabled={!connected}
+              onChange={event => send({ type: "record-chunks", tabId, enabled: event.target.checked })} />
+            Record unredacted chunks
+          </label>
+          {recordChunks && (
+            <>
+              <button disabled={!connected || !selectedRun || sampleActive || selectedRun.imported}
+                onClick={() => selectedRun && send({ type: "export-chunks", tabId, runId: selectedRun.id })}>
+                Export raw JSONL
+              </button>
+              <a href="ag-ui-replay.mjs" download>Download replay helper</a>
+            </>
+          )}
           <button
             className={copiedAction === "playwright" ? "confirmed" : undefined}
             disabled={!selectedRun}

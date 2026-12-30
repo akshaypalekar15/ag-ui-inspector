@@ -51,6 +51,7 @@ module.exports = (_env, argv) => ({
     }),
     new CopyWebpackPlugin({
       patterns: [
+        { from: "./src/lib/ag-ui-replay.mjs", to: "ag-ui-replay.mjs", info: { minimized: true } },
         { from: "./src/assets/manifest.json", to: "manifest.json" },
         { from: "./icons", to: "icons" }
       ]

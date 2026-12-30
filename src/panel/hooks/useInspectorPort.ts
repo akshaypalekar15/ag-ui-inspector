@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type {
   BackgroundToPanel,
   Diagnostic,
@@ -20,6 +20,7 @@ const EMPTY_STATE: InspectorState = {
 };
 
 export interface InspectorPort {
+  recordChunks: boolean;
   state: InspectorState;
   connected: boolean;
   notice: string;
@@ -110,7 +111,21 @@ function applyDelta(previous: InspectorState, delta: StateDelta): InspectorState
   return applyMeta(previous, delta.meta);
 }
 
-export function useInspectorPort(tabId: number): InspectorPort {
+export function chunkErrorReducer(previous: string, action: BackgroundToPanel | PanelToBackground): string {
+  switch (action.type) {
+    case "chunk-error": return action.message;
+    case "chunk-export":
+    case "recording":
+    case "clear":
+    case "dismiss-error": return "";
+    case "state": return action.state.runs.length ? previous : "";
+    default: return previous;
+  }
+}
+
+export function useInspectorPort(tabId: number, onChunks: (jsonl: string) => void): InspectorPort {
+  const [recordChunks, setRecordChunks] = useState(false);
+  const [chunkError, updateChunkError] = useReducer(chunkErrorReducer, "");
   const [state, setState] = useState<InspectorState>(EMPTY_STATE);
   const [connected, setConnected] = useState(false);
   const [notice, setNotice] = useState("");
@@ -130,6 +145,7 @@ export function useInspectorPort(tabId: number): InspectorPort {
         return false;
       }
       port.postMessage(message);
+      if (message.type === "clear") updateChunkError(message);
       return true;
     },
     []
@@ -137,10 +153,11 @@ export function useInspectorPort(tabId: number): InspectorPort {
 
   const dismissNotice = useCallback(() => {
     setNotice("");
+    updateChunkError({ type: "dismiss-error", tabId });
     if (state.captureError && state.tabId !== null) {
       send({ type: "dismiss-error", tabId: state.tabId });
     }
-  }, [send, state.captureError, state.tabId]);
+  }, [send, state.captureError, state.tabId, tabId]);
 
   useEffect(() => {
     let stopped = false;
@@ -155,7 +172,16 @@ export function useInspectorPort(tabId: number): InspectorPort {
         if (stopped) return;
         retryDelayRef.current = 300;
         if (message.type === "state") {
+          updateChunkError(message);
           setState(message.state);
+        } else if (message.type === "recording") {
+          updateChunkError(message);
+          setRecordChunks(message.enabled);
+        } else if (message.type === "chunk-export") {
+          updateChunkError(message);
+          onChunks(message.jsonl);
+        } else if (message.type === "chunk-error") {
+          updateChunkError(message);
         } else {
           setState((previous) => applyDelta(previous, message));
         }
@@ -168,6 +194,8 @@ export function useInspectorPort(tabId: number): InspectorPort {
         const delay = retryDelayRef.current;
         retryDelayRef.current = Math.min(3000, delay * 2);
         setConnected(false);
+        setRecordChunks(false);
+        updateChunkError({ type: "recording", enabled: false });
         setNotice("Background disconnected; reconnecting...");
         if (retryRef.current === undefined) {
           retryRef.current = self.setTimeout(() => {
@@ -192,7 +220,7 @@ export function useInspectorPort(tabId: number): InspectorPort {
       portRef.current?.disconnect();
       portRef.current = null;
     };
-  }, [tabId]);
+  }, [tabId, onChunks]);
 
-  return { state, connected, notice, notify, send, dismissNotice };
+  return { state, connected, recordChunks, notice: chunkError || notice, notify, send, dismissNotice };
 }

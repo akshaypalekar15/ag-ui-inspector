@@ -14,6 +14,7 @@ interface RequestWillBeSentParams {
 }
 
 interface ResponseReceivedParams {
+  timestamp?: number;
   requestId: string;
   response: {
     status: number;
@@ -23,6 +24,7 @@ interface ResponseReceivedParams {
 }
 
 interface DataReceivedParams {
+  timestamp?: number;
   requestId: string;
   data?: string;
 }
@@ -45,6 +47,11 @@ interface StreamResourceResult {
   bufferedData: string;
 }
 
+interface StreamState {
+  decoder: TextDecoder;
+  ready?: Promise<void>;
+}
+
 interface PostDataResult {
   postData: string;
 }
@@ -63,8 +70,8 @@ function base64ToBytes(value: string): Uint8Array {
   return bytes;
 }
 
-function decodeBase64With(decoder: TextDecoder, value: string): string {
-  return decoder.decode(base64ToBytes(value), { stream: true });
+function timestampMs(timestamp?: number): number {
+  return timestamp === undefined ? performance.now() : timestamp * 1000;
 }
 
 function errorMessage(error: unknown): string {
@@ -75,7 +82,7 @@ export class CdpCapture {
   private readonly attached = new Set<number>();
   private readonly attachPromises = new Map<number, Promise<void>>();
   private readonly detachPromises = new Map<number, Promise<void>>();
-  private readonly textDecoders = new Map<string, TextDecoder>();
+  private readonly streams = new Map<string, StreamState>();
   private readonly sessionTabIds = new Map<string, number>();
 
   constructor(private readonly store: InspectorStore) {
@@ -167,8 +174,8 @@ export class CdpCapture {
 
   clearDecoders(tabId: number): void {
     const prefix = `${tabId}:`;
-    for (const key of [...this.textDecoders.keys()]) {
-      if (key.startsWith(prefix)) this.textDecoders.delete(key);
+    for (const key of this.streams.keys()) {
+      if (key.startsWith(prefix)) this.streams.delete(key);
     }
   }
 
@@ -245,31 +252,55 @@ export class CdpCapture {
       const event = params as ResponseReceivedParams;
       const contentType =
         event.response.mimeType || this.headerValue(event.response.headers, "content-type");
-      await this.loadRequestInput(source, tabId, sessionKey, event.requestId);
-      if (!this.attached.has(tabId)) return;
-      this.store.markResponse(tabId, sessionKey, event.requestId, event.response.status, contentType);
+      const startMs = timestampMs(event.timestamp);
+      const input = this.loadRequestInput(source, tabId, sessionKey, event.requestId);
+      if (!contentType.includes("text/event-stream")) {
+        await input;
+        if (!this.attached.has(tabId)) return;
+        this.store.markResponse(tabId, sessionKey, event.requestId, event.response.status, contentType);
+        return;
+      }
 
-      if (contentType.includes("text/event-stream")) {
-        void this.send(source, "Network.streamResourceContent", { requestId: event.requestId })
-          .then((result) => {
-            const buffered = (result as StreamResourceResult | undefined)?.bufferedData;
-            if (buffered && this.store.shouldReadResponseBody(tabId, sessionKey, event.requestId)) {
-              const key = `${sessionKey}::${event.requestId}`;
-              const text = decodeBase64With(this.getTextDecoder(key), buffered);
-              this.store.ingestSseChunk(tabId, sessionKey, event.requestId, text);
-            }
-          })
-          .catch(() => undefined);
+      const key = `${sessionKey}::${event.requestId}`;
+      const stream: StreamState = { decoder: new TextDecoder() };
+      this.streams.set(key, stream);
+      // Register the barrier before yielding. CDP may deliver live bytes or EOF
+      // while the command returning the buffered prefix is still in flight.
+      stream.ready = input.then(async () => {
+        if (this.streams.get(key) !== stream) return;
+        this.store.markResponse(tabId, sessionKey, event.requestId, event.response.status, contentType, startMs);
+        if (!this.store.shouldReadResponseBody(tabId, sessionKey, event.requestId)) return;
+        const result = await this.send(source, "Network.streamResourceContent", { requestId: event.requestId })
+          .catch(() => undefined) as StreamResourceResult | undefined;
+        if (result?.bufferedData && this.streams.get(key) === stream) {
+          this.consumeBytes(tabId, sessionKey, event.requestId, stream.decoder, result.bufferedData, startMs, "buffered");
+        }
+      });
+      try {
+        await stream.ready;
+      } finally {
+        stream.ready = undefined;
       }
       return;
     }
 
+    if (method !== "Network.dataReceived" && method !== "Network.eventSourceMessageReceived" &&
+        method !== "Network.loadingFinished" && method !== "Network.loadingFailed") return;
+
+    const { requestId } = params as LoadingParams;
+    const key = `${sessionKey}::${requestId}`;
+    const stream = this.streams.get(key);
+    const timeMs = timestampMs((params as DataReceivedParams).timestamp);
+    if (stream?.ready) {
+      await stream.ready;
+      if (this.streams.get(key) !== stream) return;
+    }
+
     if (method === "Network.dataReceived") {
       const event = params as DataReceivedParams;
-      if (!event.data) return;
-      const key = `${sessionKey}::${event.requestId}`;
-      const text = decodeBase64With(this.getTextDecoder(key), event.data);
-      this.store.ingestSseChunk(tabId, sessionKey, event.requestId, text);
+      if (stream && event.data) {
+        this.consumeBytes(tabId, sessionKey, requestId, stream.decoder, event.data, timeMs, "data");
+      }
       return;
     }
 
@@ -281,13 +312,10 @@ export class CdpCapture {
 
     if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
       const event = params as LoadingParams;
-      const key = `${sessionKey}::${event.requestId}`;
-      const decoder = this.textDecoders.get(key);
-
-      if (decoder) {
-        const tail = decoder.decode();
+      if (stream) {
+        const tail = stream.decoder.decode();
         if (tail) this.store.ingestSseChunk(tabId, sessionKey, event.requestId, tail);
-        this.textDecoders.delete(key);
+        this.streams.delete(key);
       }
 
       if (
@@ -307,7 +335,7 @@ export class CdpCapture {
           .catch(() => undefined);
       }
 
-      await this.store.finalizeRequest(tabId, sessionKey, event.requestId);
+      await this.store.finalizeRequest(tabId, sessionKey, event.requestId, method === "Network.loadingFailed");
     }
   }
 
@@ -342,12 +370,18 @@ export class CdpCapture {
     return entry?.[1] ?? "";
   }
 
-  private getTextDecoder(key: string): TextDecoder {
-    let decoder = this.textDecoders.get(key);
-    if (!decoder) {
-      decoder = new TextDecoder("utf-8");
-      this.textDecoders.set(key, decoder);
-    }
-    return decoder;
+  private consumeBytes(
+    tabId: number,
+    sessionKey: string,
+    requestId: string,
+    decoder: TextDecoder,
+    base64: string,
+    timeMs: number,
+    source: "buffered" | "data"
+  ): void {
+    const bytes = base64ToBytes(base64);
+    this.store.recordChunk(tabId, sessionKey, { requestId, timeMs, source, base64, byteLength: bytes.byteLength });
+    const text = decoder.decode(bytes, { stream: true });
+    if (text) this.store.ingestSseChunk(tabId, sessionKey, requestId, text);
   }
 }

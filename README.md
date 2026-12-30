@@ -16,7 +16,7 @@ Instead of squinting at raw `text/event-stream` chunks in Chrome's Network tab, 
 
 * **Protocol Diagnostics:** Validates AG-UI 1.0 lifecycle rules, flags truncated streams or malformed frames, and inspects redacted `RunAgentInput` payloads.
 
-* **Built-In Redaction:** Automatically scrubs sensitive headers, query parameters, and secret/token/password keys before storing or exporting traces.
+* **Built-In Redaction:** Semantic exports scrub sensitive headers, query parameters and recognized secret keys. Opt-in raw JSONL preserves the original response bytes.
 
 * **1-Click Sample Run:** Includes a built-in sample agent run so you can test the timeline, state time-travel, and mock generators without a live backend.
 
@@ -49,6 +49,62 @@ The **AG-UI** tab in DevTools is also available through the workflow below.
 3. Wait for **Capturing**, then trigger an agent request. Use **Attach** to resume after a stop or **Load Sample Run** to explore offline.
 
 4. Use the **Flat | Tree** toggle and **Collapse chunks** checkbox to inspect tool calls, scrub `STATE_DELTA` patches in the **State** tab, or click **Copy as Playwright Mock** / **Copy as MSW Handler**.
+
+## Record and replay byte splits
+
+1. Enable **Record unredacted chunks** before triggering a new SSE request. Use synthetic data because response bytes can include secrets. Reloading the same origin keeps recording enabled. Changing the top-level scheme, host or port requires enabling it again. Cross-origin API calls made by the selected page are still captured.
+2. Select a live run and click **Export raw JSONL**. Each file covers one HTTP response, including all runs on that request. Exporting during capture saves the prefix observed so far.
+3. Click **Download replay helper** and save `ag-ui-replay.mjs` beside your fixture. The existing JSON, Playwright and MSW actions still use reconstructed, redacted frames.
+
+Each JSONL line represents one CDP byte block. Sequence numbers start at 1. `tMs` is a nondecreasing offset in milliseconds from CDP response receipt. `byteLength` counts decoded bytes. `base64` is the original binary payload. `source` identifies an initial buffered block or a live data notification.
+
+```json
+{"seq":1,"tMs":0,"requestId":"12.3","byteLength":2,"base64":"8J8=","source":"buffered","completion":"complete"}
+{"seq":2,"tMs":35,"requestId":"12.3","byteLength":2,"base64":"jI0=","source":"data","completion":"complete"}
+```
+
+Save the two lines as `split.jsonl` to exercise a UTF-8 character split across two reads. Run this ES module with Node 20+.
+
+```js
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { replaySse } from "./ag-ui-replay.mjs";
+
+const trace = await readFile("split.jsonl", "utf8");
+const reader = replaySse(trace, { mode: "exact-splits" }).getReader();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+assert.equal(decoder.decode((await reader.read()).value, { stream: true }), "");
+assert.equal(decoder.decode((await reader.read()).value), "🌍");
+```
+
+Every row carries the request’s `completion` at export. An open response is `in-progress`. A successful network close after a terminal AG-UI event is `complete`. Failed requests, early detach and missing terminal events yield `truncated`. Replay rejects partial traces by default. Set `incomplete: "close"` to close normally after the prefix or `incomplete: "error"` to fail the next read after the recorded bytes. Legacy files without this field retain their previous normal close behavior.
+
+The default `deterministic` mode enqueues every chunk immediately in order. `exact-splits` supplies one recorded block per default reader pull. `paced` preserves the splits and schedules delivery at `tMs / speed` from replay start. Speed defaults to 1. Pass an AbortSignal as `signal` or cancel the reader to stop pending delivery. Use fake timers for CI timing assertions because browser scheduling can delay or bunch callbacks.
+
+For a fetch-compatible response, inject the following function into the application’s test client. Use an exported AG-UI JSONL file for a complete stream.
+
+```js
+const mockFetch = async (_url, { signal } = {}) =>
+  new Response(replaySse(trace, { mode: "paced", speed: 2, signal }), {
+    headers: { "Content-Type": "text/event-stream" }
+  });
+```
+
+In a Playwright test, install the helper before navigation and create the stream inside the page. This example checks the split-character fixture above.
+
+```js
+await page.addInitScript({ content: `window.replaySse = ${replaySse.toString()};` });
+await page.goto(appUrl);
+const text = await page.evaluate(async jsonl => {
+  const body = window.replaySse(jsonl, { mode: "exact-splits" });
+  return new Response(body).text();
+}, trace);
+assert.equal(text, "🌍");
+```
+
+Playwright’s [route.fulfill](https://playwright.dev/docs/api/class-route#route-fulfill) accepts a string or Buffer body. Use the existing route fixture for whole responses. Browser networking and intermediate consumers can coalesce bytes. [CDP streaming](https://chromedevtools.github.io/devtools-protocol/tot/Network/#method-streamResourceContent) exposes the previously buffered prefix as one block at offset zero. Exact replay reproduces observed CDP blocks only. Original server writes, packet boundaries and timing within that prefix are unavailable. EventSource messages and whole-body fallbacks alone provide no raw fixture.
+
+Recording retains up to 8 MiB of payloads or 20,000 chunks per tab. A response counts once across its runs. Evicting its last run after the request ends releases that capacity. Overflow discards the affected trace and returns its capacity immediately. **Clear**, navigation, or turning off the last recording panel releases recordings. Downloaded JSONL is separate from **Import trace**, which accepts semantic JSON.
 
 ## Local Development
 
@@ -111,6 +167,8 @@ Inspected Tab
 | `src/lib/agui.ts` | AG-UI 1.0 event family mapping and structural diagnostics | 
 | `src/lib/eventTree.ts` | Hierarchical event tree projection and roll-up duration calculator | 
 | `src/lib/codegen.ts` | Playwright and MSW mock generator | 
+| `src/lib/chunkTrace.ts` | In-memory CDP chunk recorder and JSONL export |
+| `src/lib/ag-ui-replay.mjs` | Standalone replay helper packaged with the extension |
 | `src/shared/redaction.ts` | Header, query string, and secret key redaction | 
 | `src/panel/` | React UI, virtualized event list, and RFC 6902 state inspector | 
 
@@ -126,7 +184,7 @@ Inspected Tab
 
 ## Privacy & Security
 
-All captured traffic stays strictly local within your browser's memory and `chrome.storage.session`. Sensitive authorization headers, tokens, and secret-matching keys are redacted before storage or export.
+Semantic captures use local session storage and redact sensitive headers, tokens and secret-matching keys. Opt-in raw response recordings stay in memory until reset or evicted. Raw JSONL contains unredacted response bytes.
 
 ## License
 

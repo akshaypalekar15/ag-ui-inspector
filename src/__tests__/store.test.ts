@@ -27,6 +27,64 @@ function startSseRequest(store: InspectorStore): void {
 }
 
 describe("InspectorStore", () => {
+  it.each(["finished", "failed", "detached"])("exports the stream lifecycle for %s requests", async outcome => {
+    const { store } = createStore();
+    store.setRecording(TAB_ID, true);
+    startSseRequest(store);
+    const body = frame({ type: "RUN_STARTED", threadId: "t", runId: "one" }) +
+      frame({ type: "RUN_FINISHED", threadId: "t", runId: "one" });
+    store.recordChunk(TAB_ID, SESSION_KEY, {
+      requestId: REQUEST_ID, timeMs: 0, source: "data", byteLength: body.length, base64: btoa(body)
+    });
+    store.ingestSseChunk(TAB_ID, SESSION_KEY, REQUEST_ID, body);
+    const run = store.snapshot(TAB_ID).runs[0];
+    const status = () => JSON.parse(store.exportChunks(TAB_ID, run.id)).completion;
+    expect(status()).toBe("in-progress");
+    if (outcome === "detached") store.endCapture(TAB_ID);
+    else await store.finalizeRequest(TAB_ID, SESSION_KEY, REQUEST_ID, outcome === "failed");
+    expect(status()).toBe(outcome === "finished" ? "complete" : "truncated");
+  });
+
+  it("reclaims the byte budget after the final run sharing a request is evicted", async () => {
+    const { store } = createStore();
+    store.setRecording(TAB_ID, true);
+    const chunk = { requestId: REQUEST_ID, timeMs: 0, source: "data" as const, byteLength: 8 * 1024 * 1024, base64: "YQ==" };
+    startSseRequest(store);
+    store.recordChunk(TAB_ID, SESSION_KEY, chunk);
+    const addRun = (id: string) => store.ingestSseChunk(TAB_ID, SESSION_KEY, REQUEST_ID,
+      frame({ type: "RUN_STARTED", threadId: "t", runId: id }) +
+      frame({ type: "RUN_FINISHED", threadId: "t", runId: id }));
+    addRun("first");
+    addRun("second");
+    await store.finalizeRequest(TAB_ID, SESSION_KEY, REQUEST_ID);
+    startSseRequest(store);
+    for (let i = 0; i < 99; i++) addRun(String(i));
+    const second = store.snapshot(TAB_ID).runs.find(run => run.runId === "second")!;
+    expect(store.exportChunks(TAB_ID, second.id)).toContain("YQ==");
+    addRun("last");
+    store.recordChunk(TAB_ID, SESSION_KEY, chunk);
+    expect(store.exportChunks(TAB_ID, store.snapshot(TAB_ID).runs[0].id)).toContain("YQ==");
+  });
+
+  it("rejects incomplete raw exports on overflow without dropping semantic events", () => {
+    const { store } = createStore();
+    store.setRecording(TAB_ID, true);
+    startSseRequest(store);
+    const chunk = { requestId: REQUEST_ID, timeMs: 0, source: "data" as const, byteLength: 1, base64: "YQ==" };
+    for (let i = 0; i <= 20000; i++) store.recordChunk(TAB_ID, SESSION_KEY, chunk);
+    store.ingestSseChunk(TAB_ID, SESSION_KEY, REQUEST_ID,
+      frame({ type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" }));
+    const run = store.snapshot(TAB_ID).runs[0];
+    expect(run.events).toHaveLength(1);
+    expect(() => store.exportChunks(TAB_ID, run.id)).toThrow(/limit reached/);
+    // An overflow discards the unusable prefix and immediately returns its budget.
+    startSseRequest(store);
+    store.recordChunk(TAB_ID, SESSION_KEY, chunk);
+    store.ingestSseChunk(TAB_ID, SESSION_KEY, REQUEST_ID,
+      frame({ type: "RUN_STARTED", threadId: "thread-1", runId: "run-2" }));
+    expect(store.exportChunks(TAB_ID, store.snapshot(TAB_ID).runs[0].id)).toContain("YQ==");
+  });
+
   it("does not wait for a post body before decoding a short SSE response", async () => {
     const { store } = createStore();
     store.trackRequest(TAB_ID, SESSION_KEY, REQUEST_ID, {
