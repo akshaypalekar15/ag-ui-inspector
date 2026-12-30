@@ -156,8 +156,6 @@ export function useInspectorPort(tabId: number): InspectorPort {
         retryDelayRef.current = 300;
         if (message.type === "state") {
           setState(message.state);
-        } else if (message.type === "error") {
-          setNotice(message.message);
         } else {
           setState((previous) => applyDelta(previous, message));
         }

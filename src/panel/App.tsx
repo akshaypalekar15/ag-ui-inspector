@@ -17,6 +17,7 @@ const MIN_DETAIL_WIDTH = 360;
 const RESIZER_WIDTH = 6;
 const RESIZE_STEP = 24;
 const COPY_CONFIRMATION_MS = 1500;
+const SAMPLE_NOTICE = "Sample run loaded into local panel state.";
 
 function clampRunsWidth(width: number, workspaceWidth: number): number {
   const maxWidth = Math.max(
@@ -245,10 +246,11 @@ export default function App({ tabId }: { tabId: number }) {
     setSelectedRunId(SAMPLE_RUN.id);
     setSelectedEventId(SAMPLE_RUN.events[0]?.id ?? null);
     setView("events");
-    notify("Sample run loaded into local panel state.");
+    notify(SAMPLE_NOTICE);
   }
 
   const statusText = !connected ? "Reconnecting" : state.attached ? "Capturing" : "Not attached";
+  const visibleNotice = state.captureError || (notice === SAMPLE_NOTICE && !sampleActive ? "" : notice);
 
   return (
     <div className="app">
@@ -348,9 +350,9 @@ export default function App({ tabId }: { tabId: number }) {
         </div>
       )}
 
-      {(notice || state.captureError) && (
+      {visibleNotice && (
         <div className="notice" role="status" aria-live="polite">
-          {state.captureError || notice}
+          {visibleNotice}
           <button onClick={dismissNotice}>Dismiss</button>
         </div>
       )}

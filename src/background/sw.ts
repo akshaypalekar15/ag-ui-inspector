@@ -1,6 +1,7 @@
 import { CdpCapture } from "./cdp-capture";
 import { InspectorStore } from "./store";
 import { registerInspectorMenu } from "./context-menu";
+import { isInspectablePage } from "../shared/inspectablePage";
 import type {
   BackgroundToPanel,
   CapturedEvent,
@@ -133,10 +134,6 @@ function sendState(tabId: number): void {
   sendToTab(tabId, { type: "state", state: store.snapshot(tabId) });
 }
 
-function sendError(port: chrome.runtime.Port, message: string): void {
-  port.postMessage({ type: "error", message } satisfies BackgroundToPanel);
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -144,16 +141,16 @@ function errorMessage(error: unknown): string {
 async function handleMessage(port: chrome.runtime.Port, message: PanelToBackground): Promise<void> {
   portTabs.set(port, message.tabId);
   await store.ready();
+  if (portTabs.get(port) !== message.tabId) return;
 
   if (message.type === "initialize") {
     sendState(message.tabId);
-    await handleMessage(port, { type: "attach", tabId: message.tabId });
-    return;
   }
 
   try {
-    if (message.type === "attach") {
+    if (message.type === "initialize" || message.type === "attach") {
       await capture.attach(message.tabId);
+      if (!hasInspector(message.tabId)) await capture.detach(message.tabId);
     } else if (message.type === "detach") {
       await capture.detach(message.tabId);
     } else if (message.type === "clear") {
@@ -165,9 +162,12 @@ async function handleMessage(port: chrome.runtime.Port, message: PanelToBackgrou
     }
   } catch (error) {
     const detail = errorMessage(error);
-    store.setAttached(message.tabId, false, detail);
-    sendError(port, detail);
+    store.setAttached(message.tabId, capture.isAttached(message.tabId), detail);
   }
+}
+
+function hasInspector(tabId: number): boolean {
+  return [...portTabs.values()].includes(tabId);
 }
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -178,7 +178,11 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onDisconnect.addListener(() => {
+    const tabId = portTabs.get(port);
     portTabs.delete(port);
+    if (tabId !== undefined && !hasInspector(tabId)) {
+      void capture.detach(tabId).catch(() => undefined);
+    }
   });
 });
 
@@ -192,6 +196,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url && !isInspectablePage(changeInfo.url)) {
+    void capture.detach(tabId).catch(() => undefined);
+  }
   if (changeInfo.status !== "loading") return;
   capture.clearDecoders(tabId);
   store.clear(tabId);

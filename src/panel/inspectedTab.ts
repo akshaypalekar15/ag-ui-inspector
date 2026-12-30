@@ -1,3 +1,5 @@
+import { isInspectablePage } from "../shared/inspectablePage";
+
 /** Follow the active page in this side panel's window, or the fixed DevTools target. */
 export function observeInspectedTab(
   sidePanel: boolean,
@@ -19,8 +21,7 @@ export function observeInspectedTab(
     try {
       const [tab] = await chrome.tabs.query({ active: true, windowId });
       if (stopped || currentRevision !== revision) return;
-      const supported = /^https?:\/\//.test(tab?.url ?? "");
-      currentTabId = supported ? tab?.id ?? null : null;
+      currentTabId = isInspectablePage(tab?.url) ? tab?.id ?? null : null;
       onTab(currentTabId);
     } catch {
       if (!stopped && currentRevision === revision) onError("Unable to identify the active browser tab.");

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { InspectorStore } from "../background/store";
 import type { StoreChange } from "../shared/types";
 
@@ -27,6 +27,18 @@ function startSseRequest(store: InspectorStore): void {
 }
 
 describe("InspectorStore", () => {
+  it("does not wait for a post body before decoding a short SSE response", async () => {
+    const { store } = createStore();
+    store.trackRequest(TAB_ID, SESSION_KEY, REQUEST_ID, {
+      url: "http://localhost:8123/agent",
+      method: "GET",
+      headers: { accept: "text/event-stream" }
+    });
+    const load = vi.fn();
+    await store.fillRequestPostDataFromCapture(TAB_ID, SESSION_KEY, REQUEST_ID, load);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("groups events into a finished run", () => {
     const { store } = createStore();
     startSseRequest(store);

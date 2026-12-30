@@ -1,4 +1,5 @@
 import { InspectorStore } from "./store";
+import { isInspectablePage } from "../shared/inspectablePage";
 
 type DebuggerTarget = chrome.debugger.Debuggee & { sessionId?: string };
 
@@ -73,6 +74,7 @@ function errorMessage(error: unknown): string {
 export class CdpCapture {
   private readonly attached = new Set<number>();
   private readonly attachPromises = new Map<number, Promise<void>>();
+  private readonly detachPromises = new Map<number, Promise<void>>();
   private readonly textDecoders = new Map<string, TextDecoder>();
   private readonly sessionTabIds = new Map<string, number>();
 
@@ -86,7 +88,7 @@ export class CdpCapture {
       const tabId = this.tabIdFor(target);
       if (tabId === undefined) return;
       this.forget(tabId);
-      this.store.setAttached(tabId, false, "Debugger detached");
+      this.store.setAttached(tabId, false, "Debugging stopped. Select Attach to resume capture.");
     });
   }
 
@@ -95,6 +97,8 @@ export class CdpCapture {
   }
 
   async attach(tabId: number): Promise<void> {
+    const detaching = this.detachPromises.get(tabId);
+    if (detaching) await detaching;
     const pending = this.attachPromises.get(tabId);
     if (pending) return pending;
     if (this.attached.has(tabId)) return;
@@ -109,13 +113,28 @@ export class CdpCapture {
   }
 
   private async attachInternal(tabId: number): Promise<void> {
-    await chrome.debugger.attach({ tabId }, "1.3");
+    const tab = await chrome.tabs.get(tabId);
+    if (!isInspectablePage(tab.url)) {
+      throw new Error("Select an HTTP or HTTPS page to inspect its AG-UI traffic.");
+    }
+    try {
+      await chrome.debugger.attach({ tabId }, "1.3");
+    } catch (error) {
+      throw new Error(
+        `Chrome blocked debugging. Check site or browser restrictions, then select Attach to retry. ${errorMessage(error)}`
+      );
+    }
     this.attached.add(tabId);
     this.sessionTabIds.set(`tab-${tabId}`, tabId);
-    this.store.setAttached(tabId, true);
-
     const session: DebuggerTarget = { tabId };
-    await this.send(session, "Network.enable");
+    try {
+      await this.send(session, "Network.enable");
+    } catch (error) {
+      await this.detachInternal(tabId);
+      throw new Error(`Could not enable network capture. Select Attach to retry. ${errorMessage(error)}`);
+    }
+    if (!this.attached.has(tabId)) return;
+    this.store.setAttached(tabId, true);
     await this.send(session, "Target.setAutoAttach", {
       autoAttach: true,
       waitForDebuggerOnStart: false,
@@ -125,6 +144,21 @@ export class CdpCapture {
   }
 
   async detach(tabId: number): Promise<void> {
+    const pending = this.detachPromises.get(tabId);
+    if (pending) return pending;
+    const attaching = this.attachPromises.get(tabId);
+    const promise = attaching
+      ? attaching.catch(() => undefined).then(() => this.detachInternal(tabId))
+      : this.detachInternal(tabId);
+    this.detachPromises.set(tabId, promise);
+    try {
+      await promise;
+    } finally {
+      this.detachPromises.delete(tabId);
+    }
+  }
+
+  private async detachInternal(tabId: number): Promise<void> {
     if (!this.attached.has(tabId)) return;
     await chrome.debugger.detach({ tabId });
     this.forget(tabId);
@@ -140,6 +174,7 @@ export class CdpCapture {
 
   forget(tabId: number): void {
     this.attached.delete(tabId);
+    this.store.endCapture(tabId);
     this.attachPromises.delete(tabId);
     this.clearDecoders(tabId);
     for (const [key, value] of this.sessionTabIds) {
@@ -202,16 +237,7 @@ export class CdpCapture {
         postData: event.request.postData
       });
 
-      if (event.request.method !== "GET" && !event.request.postData) {
-        void this.send(source, "Network.getRequestPostData", { requestId: event.requestId })
-          .then((result) => {
-            const postData = (result as PostDataResult | undefined)?.postData;
-            if (postData) {
-              void this.store.fillRequestPostData(tabId, sessionKey, event.requestId, postData);
-            }
-          })
-          .catch(() => undefined);
-      }
+      await this.loadRequestInput(source, tabId, sessionKey, event.requestId);
       return;
     }
 
@@ -219,21 +245,15 @@ export class CdpCapture {
       const event = params as ResponseReceivedParams;
       const contentType =
         event.response.mimeType || this.headerValue(event.response.headers, "content-type");
-      await this.store
-        .fillRequestPostDataFromCapture(tabId, sessionKey, event.requestId, async () => {
-          const result = await this.send(source, "Network.getRequestPostData", {
-            requestId: event.requestId
-          });
-          return (result as PostDataResult | undefined)?.postData;
-        })
-        .catch(() => undefined);
+      await this.loadRequestInput(source, tabId, sessionKey, event.requestId);
+      if (!this.attached.has(tabId)) return;
       this.store.markResponse(tabId, sessionKey, event.requestId, event.response.status, contentType);
 
       if (contentType.includes("text/event-stream")) {
         void this.send(source, "Network.streamResourceContent", { requestId: event.requestId })
           .then((result) => {
             const buffered = (result as StreamResourceResult | undefined)?.bufferedData;
-            if (buffered) {
+            if (buffered && this.store.shouldReadResponseBody(tabId, sessionKey, event.requestId)) {
               const key = `${sessionKey}::${event.requestId}`;
               const text = decodeBase64With(this.getTextDecoder(key), buffered);
               this.store.ingestSseChunk(tabId, sessionKey, event.requestId, text);
@@ -287,8 +307,15 @@ export class CdpCapture {
           .catch(() => undefined);
       }
 
-      this.store.finalizeRequest(tabId, sessionKey, event.requestId);
+      await this.store.finalizeRequest(tabId, sessionKey, event.requestId);
     }
+  }
+
+  private loadRequestInput(source: DebuggerTarget, tabId: number, sessionKey: string, requestId: string) {
+    return this.store.fillRequestPostDataFromCapture(tabId, sessionKey, requestId, async () => {
+      const result = await this.send(source, "Network.getRequestPostData", { requestId });
+      return (result as PostDataResult | undefined)?.postData;
+    });
   }
 
   private async send(

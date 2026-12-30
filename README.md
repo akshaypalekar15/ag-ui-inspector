@@ -38,13 +38,15 @@ You can load the prebuilt extension directly into Chrome or Edge in \~30 seconds
 
 Right-click an HTTP or HTTPS page and choose **Open AG-UI Inspector** to open Chrome's side panel. It follows the active web page in that browser window and begins capturing through the same debugger session used by the DevTools panel. Both views share captured runs and Attach, Detach, and Clear controls. Switching tabs resets the side panel's local selection and imported traces. Use **Detach** to stop capture for the selected page.
 
+Both panels use Chrome's `debugger` permission for the selected HTTP or HTTPS tab. The extension requests no site grants. Capture can include cross-origin endpoints and iframes on any port. Closing the last inspector for a tab stops its capture. If Chrome blocks debugging, check the browser restrictions and select **Attach** to retry.
+
 The **AG-UI** tab in DevTools is also available through the workflow below.
 
 1. Open any application running AG-UI (or test immediately on the [AG-UI Dojo](https://dojo.ag-ui.com/)).
 
 2. Open Chrome DevTools (`F12` or `Cmd+Option+I` / `Ctrl+Shift+I`) and select the **AG-UI** panel tab.
 
-3. Click **Attach** to begin capturing live streams (or click **Load Sample Run** from the empty state to explore offline).
+3. Wait for **Capturing**, then trigger an agent request. Use **Attach** to resume after a stop or **Load Sample Run** to explore offline.
 
 4. Use the **Flat | Tree** toggle and **Collapse chunks** checkbox to inspect tool calls, scrub `STATE_DELTA` patches in the **State** tab, or click **Copy as Playwright Mock** / **Copy as MSW Handler**.
 
@@ -100,7 +102,7 @@ Inspected Tab
 
 | Path | Responsibility | 
 | ----- | ----- | 
-| `src/assets/manifest.json` | Manifest V3 configuration and permissions (`debugger`, `storage`) | 
+| `src/assets/manifest.json` | Manifest V3 configuration and permissions (`debugger`, `storage`, `tabs`, `contextMenus`, `sidePanel`) |
 | `src/devtools/` | Registers the `AG-UI` tab inside Chrome DevTools | 
 | `src/background/sw.ts` | MV3 service worker managing panel ports and throttled state updates | 
 | `src/background/cdp-capture.ts` | CDP network attachment, iframe auto-attach, and stream chunk decoding | 
