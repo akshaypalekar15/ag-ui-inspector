@@ -45,6 +45,29 @@ afterEach(() => {
 });
 
 describe("InspectorStore persistence", () => {
+  it("redacts multiline SSE before sending, exporting and persisting frames", async () => {
+    const initial: Record<string, unknown> = {};
+    installStorage(initial);
+    const publish = vi.fn();
+    const store = new InspectorStore(publish);
+    await store.ready();
+    store.trackRequest(TAB_ID, SESSION_KEY, REQUEST_ID, {
+      method: "GET", url: "https://example.test/stream", headers: { accept: "text/event-stream" }
+    });
+    store.markResponse(TAB_ID, SESSION_KEY, REQUEST_ID, 200, "text/event-stream");
+    store.ingestSseChunk(TAB_ID, SESSION_KEY, REQUEST_ID,
+      'data: {"type":"CUSTOM",\ndata: "value":{"password": "private-value"}}\n\ndata: private-value\n\n');
+    await store.flush();
+    const snapshot = store.snapshot(TAB_ID);
+    const item = snapshot.runs[0].events[0];
+    expect(item.rawFrame).toBe(`data: ${JSON.stringify(item.event)}\n\n`);
+    expect(item.event.value).toEqual({ password: "[redacted]" });
+    expect(JSON.stringify([snapshot, initial, publish.mock.calls])).not.toContain("private-value");
+    const restored = new InspectorStore(() => undefined);
+    await restored.ready();
+    expect(restored.snapshot(TAB_ID).runs[0].events[0]).toEqual(item);
+  });
+
   it("hydrates persisted runs without restoring debugger attachment", async () => {
     const stored: InspectorState = {
       tabId: TAB_ID,

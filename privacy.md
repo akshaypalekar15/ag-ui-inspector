@@ -1,20 +1,30 @@
 # Privacy Policy — AG-UI Inspector
 
-Last updated: December 22, 2026
+Last updated December 30, 2026
 
 AG-UI Inspector is a Manifest V3 Chrome DevTools and Side Panel extension for inspecting AG-UI 1.0 Server-Sent Events (SSE) agent streams.
 
-## Data Collection & Storage
+## Capture and storage
 
-- **No external telemetry or backend upload:** Captured SSE frames, reconstructed transcripts, tool-call arguments, and RFC 6902 state timelines are processed locally in your browser and are not transmitted to external servers by the extension.
-- **Local settings:** Preferences and filter states are stored locally via `chrome.storage`.
+Opening the AG-UI DevTools panel or side panel starts capture for the selected HTTP or HTTPS tab. The side panel follows the active web page in its window. Capture can include iframe traffic and requests to other origins. Select **Detach**, stop debugging in Chrome, or close the last inspector for that tab to end capture.
+
+The extension processes network metadata, request bodies and SSE data locally to identify AG-UI runs. It applies redaction rules to sensitive headers, URL credentials, query strings, fragments and recognized secrets in inputs, events and frames. Messages, tool arguments and state can still contain private information.
+
+The extension rebuilds SSE data frames from redacted events, omitting original formatting, comments and other SSE fields. Detaching discards pending request data and marks unfinished runs as truncated.
+
+The extension keeps captured runs, diagnostics and counters in `chrome.storage.session` across service worker restarts. **Clear**, page loads and tab closure clear the corresponding capture. Chrome clears session storage on browser restart, extension reload, update or disablement. Imported traces and filter selections stay in panel memory.
+
+The extension sends no telemetry or captured traffic to external servers. Copy and Export place data on your clipboard or in a local file at your request. Review the contents before sharing.
 
 ## Permissions Used
 
-- `debugger`: Attaches on demand to observe SSE/network frames for AG-UI inspection.
-- `sidePanel` & `devtools_page`: Renders the inspection UI.
-- `tabs` & `contextMenus`: Identifies the active tab and supports opening/targeting the inspector.
-- `host_permissions` (`<all_urls>`): Supports passive inspection across local, staging, or production AG-UI endpoints when explicitly used.
+- `debugger` allows Chrome DevTools Protocol access to the selected tab. Chrome displays a debugging notice during capture.
+- `tabs` lets the extension identify the active tab, check its URL and respond to navigation and tab closure.
+- `storage` keeps the session data described above.
+- `contextMenus` opens the inspector from the page menu.
+- `sidePanel` displays the inspector alongside the page. The manifest also registers a DevTools page.
+
+The extension declares zero required or optional host permissions and requests no site grants at runtime. Chrome's debugger permission provides broad access to eligible tabs. The extension limits its own attachment to HTTP and HTTPS pages selected through the inspector.
 
 ## Contact & Source
 

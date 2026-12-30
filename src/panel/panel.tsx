@@ -20,7 +20,7 @@ function InspectorHost() {
   }, setError), []);
 
   if (tabId === null || error) {
-    return <div className="empty" role="status">{error || "Select a web page to inspect its AG-UI traffic."}</div>;
+    return <div className="empty" role="status">{error || "Select an HTTP or HTTPS page to inspect its AG-UI traffic."}</div>;
   }
   return <App key={tabId} tabId={tabId} />;
 }

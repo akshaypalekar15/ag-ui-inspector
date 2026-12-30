@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AG-UI Inspector",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Inspect AG-UI protocol streams in Chrome DevTools.",
   "minimum_chrome_version": "125",
   "devtools_page": "devtools.html",
@@ -12,7 +12,6 @@
     "default_path": "panel.html?mode=sidepanel"
   },
   "permissions": ["debugger", "storage", "tabs", "contextMenus", "sidePanel"],
-  "host_permissions": ["<all_urls>"],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

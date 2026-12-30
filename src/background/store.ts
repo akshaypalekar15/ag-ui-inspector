@@ -40,7 +40,8 @@ interface TrackedRequest {
   url: string;
   method: string;
   headers: Record<string, string>;
-  postData?: string;
+  hasPostData: boolean;
+  pendingInput?: Promise<void>;
   input?: unknown;
   candidate: boolean;
   status?: number;
@@ -197,10 +198,10 @@ export class InspectorStore {
       key: requestKey(sessionKey, requestId),
       requestId,
       sessionKey,
-      url: init.url,
+      url: redactUrl(init.url),
       method: init.method,
       headers: redactHeaders(init.headers),
-      postData: init.postData,
+      hasPostData: Boolean(init.postData),
       input: input === undefined ? undefined : redactValue(input),
       candidate,
       transport: "unknown",
@@ -211,21 +212,14 @@ export class InspectorStore {
     });
   }
 
-  async fillRequestPostData(
-    tabId: number,
-    sessionKey: string,
-    requestId: string,
-    postData: string
-  ): Promise<void> {
-    const request = this.getRequest(tabId, sessionKey, requestId);
-    if (!request || request.postData) return;
-
-    request.postData = postData;
+  private fillRequestPostData(tabId: number, request: TrackedRequest, postData: string): void {
+    if (request.hasPostData) return;
+    request.hasPostData = true;
     const input = parseJson(postData);
     request.input = input === undefined ? undefined : redactValue(input);
     if (looksLikeRunInput(input)) request.candidate = true;
 
-    const run = this.findRunForRequest(tabId, request);
+    const run = request.currentRunKey && this.getTab(tabId).runByKey.get(request.currentRunKey);
     if (run) {
       run.input = request.input;
       this.emit(tabId, { run });
@@ -239,11 +233,16 @@ export class InspectorStore {
     load: () => Promise<string | undefined>
   ): Promise<void> {
     const request = this.getRequest(tabId, sessionKey, requestId);
-    if (!request || request.postData) return;
+    if (!request || request.hasPostData || request.method === "GET") return;
 
-    const postData = await load();
-    if (!postData) return;
-    await this.fillRequestPostData(tabId, sessionKey, requestId, postData);
+    const pending = load().then(postData => {
+      if (postData && this.getRequest(tabId, sessionKey, requestId) === request) {
+        this.fillRequestPostData(tabId, request, postData);
+      }
+    }).catch(() => undefined);
+    // Only unknown requests need the body to decide whether to start decoding.
+    request.pendingInput = pending;
+    if (!request.candidate) await pending;
   }
 
   markResponse(
@@ -389,9 +388,27 @@ export class InspectorStore {
     return (this.getTab(tabId).runByKey.get(request.currentRunKey)?.events.length ?? 0) > 0;
   }
 
-  finalizeRequest(tabId: number, sessionKey: string, requestId: string): void {
+  endCapture(tabId: number): void {
+    const tab = this.getTab(tabId);
+    tab.requests.clear();
+    for (const run of tab.runs) {
+      if (run.statusLabel !== "running") continue;
+      run.statusLabel = "truncated";
+      run.endedAt = Date.now();
+      const diagnostic = this.recordDiagnostic(
+        tabId, "warning", "Capture stopped before the run finished", undefined, run
+      );
+      this.emit(tabId, { run, diagnostics: [diagnostic] });
+    }
+  }
+
+  async finalizeRequest(tabId: number, sessionKey: string, requestId: string): Promise<void> {
     const request = this.getRequest(tabId, sessionKey, requestId);
     if (!request || request.finalized) return;
+    if (request.pendingInput) {
+      await request.pendingInput;
+      if (this.getRequest(tabId, sessionKey, requestId) !== request || request.finalized) return;
+    }
 
     request.finalized = true;
     const consumed = request.decoder
@@ -499,10 +516,11 @@ export class InspectorStore {
     const events: CapturedEvent[] = [];
     let latestRun: InternalRun | undefined;
 
-    for (const { event, frame } of result.decoded) {
+    for (const { event } of result.decoded) {
       const safeEvent = redactValue(event) as AgUiEvent;
-      const safeFrame = redactRawFrame(frame.raw);
-      const key = `frame|${safeEvent.type}|${JSON.stringify(safeEvent)}`;
+      const payload = JSON.stringify(safeEvent);
+      const safeFrame = `data: ${payload}\n\n`;
+      const key = `frame|${safeEvent.type}|${payload}`;
       if (this.markSeen(request, key, source)) continue;
 
       const consumed = this.ingestEvent(tabId, request, safeEvent, safeFrame);
@@ -647,7 +665,7 @@ export class InspectorStore {
       id: makeId("run"),
       tabId: tab.tabId,
       requestId: request.requestId,
-      url: redactUrl(request.url),
+      url: request.url,
       method: request.method,
       status: request.status,
       contentType: request.contentType,
@@ -765,9 +783,11 @@ export class InspectorStore {
         const tab = this.getTab(tabId);
         tab.attached = false;
         tab.captureError = undefined;
-        tab.runs = (state?.runs ?? []).map(
-          (run): InternalRun => ({ ...clone(run), key: `hydrated::${run.id}` })
-        );
+        tab.runs = (state?.runs ?? []).map((run): InternalRun => {
+          const restored = clone(run);
+          for (const item of restored.events) item.rawFrame = redactRawFrame(item.rawFrame);
+          return { ...restored, key: `hydrated::${run.id}` };
+        });
         tab.runByKey = new Map(tab.runs.map((run) => [run.key, run]));
         tab.diagnostics = clone(state?.diagnostics ?? []);
         tab.totalEvents = state?.totalEvents ?? 0;

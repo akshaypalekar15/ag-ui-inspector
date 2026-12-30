@@ -47,4 +47,15 @@ describe("redaction", () => {
       '{"type":"CUSTOM","accessToken":"[redacted]"}'
     );
   });
+
+  it.each([
+    'data: {"type":"CUSTOM", "value":{"password": "private-value"}}\n\n',
+    'event: custom\r\ndata: {"type":"CUSTOM",\r\ndata: "value":{"password":"private-value"}}\r\n\r\n'
+  ])("rebuilds valid SSE data from nested redacted JSON", raw => {
+    expect(redactRawFrame(raw)).toBe('data: {"type":"CUSTOM","value":{"password":"[redacted]"}}\n\n');
+  });
+
+  it("discards malformed frame contents", () => {
+    expect(redactRawFrame('data: {"password": "private-value"')).toBe("[redacted]");
+  });
 });

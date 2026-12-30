@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { observeInspectedTab } from "../panel/inspectedTab";
 import { registerInspectorMenu } from "../background/context-menu";
+import { CdpCapture } from "../background/cdp-capture";
+import { InspectorStore } from "../background/store";
 
 function browserEvent() {
   const listeners = new Set<(...args: any[]) => void>();
@@ -16,10 +18,16 @@ function installBrowser() {
     devtools: { inspectedWindow: { tabId: 42 } },
     windows: { getCurrent: vi.fn().mockResolvedValue({ id: 7 }) },
     tabs: {
+      get: vi.fn().mockResolvedValue({ id: 42, url: "https://example.test" }),
       query: vi.fn().mockResolvedValue([{ id: 11, url: "https://example.test" }]),
-      onActivated: browserEvent(), onUpdated: browserEvent(), onReplaced: browserEvent()
+      onActivated: browserEvent(), onUpdated: browserEvent(), onReplaced: browserEvent(),
+      onRemoved: browserEvent()
     },
-    runtime: { onInstalled: browserEvent() },
+    debugger: {
+      onEvent: browserEvent(), onDetach: browserEvent(),
+      attach: vi.fn(), detach: vi.fn(), sendCommand: vi.fn().mockResolvedValue({})
+    },
+    runtime: { onInstalled: browserEvent(), onConnect: browserEvent() },
     contextMenus: {
       onClicked: browserEvent(), create: vi.fn(),
       removeAll: vi.fn((done: () => void) => done())
@@ -31,9 +39,154 @@ function installBrowser() {
 }
 
 async function settle() { await new Promise(resolve => setTimeout(resolve, 0)); }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function startWorker() {
+  vi.useFakeTimers();
+  vi.stubGlobal("self", globalThis);
+  const browser = installBrowser();
+  vi.resetModules();
+  await import("../background/sw");
+  function connect(tabId: number) {
+    const port = {
+      name: "agui-panel", onMessage: browserEvent(), onDisconnect: browserEvent(), postMessage: vi.fn()
+    };
+    browser.runtime.onConnect.emit(port);
+    port.onMessage.emit({ type: "initialize", tabId });
+    return port;
+  }
+  return { browser, connect };
+}
+
+describe("shared inspector capture", () => {
+  it("detaches only after the last panel for the tab closes", async () => {
+    const { browser, connect } = await startWorker();
+    const first = connect(42);
+    const second = connect(42);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(browser.debugger.attach).toHaveBeenCalledTimes(1);
+    first.onDisconnect.emit();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(browser.debugger.detach).not.toHaveBeenCalled();
+    second.onDisconnect.emit();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(browser.debugger.detach).toHaveBeenCalledExactlyOnceWith({ tabId: 42 });
+  });
+
+  it("releases a slow attachment after switching to another tab", async () => {
+    const { browser, connect } = await startWorker();
+    let finish!: () => void;
+    browser.debugger.attach.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    const old = connect(42);
+    await vi.advanceTimersByTimeAsync(1);
+    old.onDisconnect.emit();
+    const current = connect(43);
+    await vi.advanceTimersByTimeAsync(100);
+    finish();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(browser.debugger.detach).toHaveBeenCalledExactlyOnceWith({ tabId: 42 });
+    expect(current.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      meta: expect.objectContaining({ attached: true })
+    }));
+  });
+
+  it("clears the sole attachment error on retry without a sticky panel notice", async () => {
+    const { browser, connect } = await startWorker();
+    browser.debugger.attach.mockRejectedValueOnce(new Error("Denied"));
+    const port = connect(42);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      meta: expect.objectContaining({ attached: false, captureError: expect.stringContaining("Denied") })
+    }));
+    port.onMessage.emit({ type: "attach", tabId: 42 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      meta: expect.objectContaining({ attached: true, captureError: null })
+    }));
+    expect(port.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+});
 
 describe("inspector entry points", () => {
+  it.each(["explicit", "browser"])("ends active runs on %s detach and preserves completed runs", async mode => {
+    const browser = installBrowser();
+    const store = new InspectorStore(() => undefined);
+    const capture = new CdpCapture(store);
+    await capture.attach(42);
+    store.trackRequest(42, "42:root", "stream", {
+      method: "GET", url: "https://example.test", headers: { accept: "text/event-stream" }
+    });
+    store.markResponse(42, "42:root", "stream", 200, "text/event-stream");
+    store.ingestSseChunk(42, "42:root", "stream",
+      'data: {"type":"RUN_STARTED","runId":"first","threadId":"t"}\n\n' +
+      'data: {"type":"RUN_FINISHED","runId":"first","threadId":"t"}\n\n' +
+      'data: {"type":"RUN_STARTED","runId":"second","threadId":"t"}\n\n');
+    if (mode === "explicit") await capture.detach(42);
+    else browser.debugger.onDetach.emit({ tabId: 42 });
+    expect(store.shouldReadResponseBody(42, "42:root", "stream")).toBe(false);
+    store.ingestSseChunk(42, "42:root", "stream", 'data: {"type":"RUN_FINISHED"}\n\n');
+    const state = store.snapshot(42);
+    expect(state.runs.map(run => run.statusLabel)).toEqual(["truncated", "finished"]);
+    expect(state.runs[0].endedAt).toBeDefined();
+    expect(state.totalEvents).toBe(3);
+    expect(state.attached).toBe(false);
+  });
+
+  it("captures short SSE while retrying a failed POST lookup and keeps late redacted input", async () => {
+    const browser = installBrowser();
+    const store = new InspectorStore(() => undefined);
+    const capture = new CdpCapture(store);
+    await capture.attach(42);
+    let resolveBody!: (value: { postData: string }) => void;
+    browser.debugger.sendCommand
+      .mockRejectedValueOnce(new Error("Body unavailable"))
+      .mockReturnValueOnce(new Promise(resolve => { resolveBody = resolve; }));
+    const emit = (method: string, params: object) =>
+      browser.debugger.onEvent.emit({ tabId: 42 }, method, { requestId: "post", ...params });
+    emit("Network.requestWillBeSent", {
+      request: { method: "POST", url: "https://example.test", headers: { accept: "text/event-stream" } }
+    });
+    await settle();
+    emit("Network.responseReceived", { response: { status: 200, mimeType: "text/event-stream" } });
+    await settle();
+    emit("Network.dataReceived", {
+      data: btoa('data: {"type":"RUN_STARTED","runId":"r","threadId":"t"}\n\n' +
+        'data: {"type":"RUN_FINISHED","runId":"r","threadId":"t"}\n\n')
+    });
+    emit("Network.loadingFinished", {});
+    expect(store.snapshot(42).runs[0].statusLabel).toBe("finished");
+    resolveBody({ postData: JSON.stringify({ runId: "r", messages: [], password: "private-value" }) });
+    await settle();
+    expect(store.snapshot(42).runs[0].input).toEqual({ runId: "r", messages: [], password: "[redacted]" });
+    expect(store.shouldReadResponseBody(42, "42:root", "post")).toBe(false);
+  });
+
+  it.each(["chrome://settings", "chrome-extension://other/panel.html", "file:///test.html", undefined])(
+    "blocks unsupported debugger targets before attaching (%s)",
+    async (url) => {
+      const browser = installBrowser();
+      browser.tabs.get.mockResolvedValue({ id: 42, url });
+      const capture = new CdpCapture(new InspectorStore(() => undefined));
+      await expect(capture.attach(42)).rejects.toThrow("HTTP or HTTPS");
+      expect(browser.debugger.attach).not.toHaveBeenCalled();
+    }
+  );
+
+  it("allows a custom port and retries after Chrome blocks debugging", async () => {
+    const browser = installBrowser();
+    browser.tabs.get.mockResolvedValue({ id: 42, url: "http://localhost:53124/" });
+    browser.debugger.attach.mockRejectedValueOnce(new Error("Blocked by policy"));
+    const capture = new CdpCapture(new InspectorStore(() => undefined));
+    await expect(capture.attach(42)).rejects.toThrow("select Attach to retry");
+    expect(capture.isAttached(42)).toBe(false);
+    await capture.attach(42);
+    expect(browser.debugger.attach).toHaveBeenLastCalledWith({ tabId: 42 }, "1.3");
+    expect(capture.isAttached(42)).toBe(true);
+  });
+
   it("switches to a replacement tab without activation or URL events and cleans up", async () => {
     const browser = installBrowser();
     const target = vi.fn();

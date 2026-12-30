@@ -75,10 +75,14 @@ export function redactValue(value: unknown, depth = 0): unknown {
 }
 
 export function redactRawFrame(raw: string): string {
+  const data = raw.split(/\r\n?|\n/)
+    .filter(line => line === "data" || line.startsWith("data:"))
+    .map(line => line.slice(5).replace(/^ /, ""));
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return JSON.stringify(redactValue(parsed));
+    const parsed: unknown = JSON.parse(data.length ? data.join("\n") : raw);
+    const safe = JSON.stringify(redactValue(parsed));
+    return data.length ? `data: ${safe}\n\n` : safe;
   } catch {
-    return redactText(raw);
+    return "[redacted]";
   }
 }

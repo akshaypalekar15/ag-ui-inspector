@@ -120,9 +120,9 @@ Defined in `src/shared/types.ts`:
 - `RunSummary`: run metadata without stored events or diagnostics.
 - `StateDelta`: `run-updated`, `event-appended`, `diagnostics-appended`, `runs-removed`, `meta-updated`.
 - `PanelToBackground`: `initialize`, `attach`, `detach`, `clear`, `dismiss-error`, `request-state`.
-- `BackgroundToPanel`: `state`, explicit `StateDelta` messages, `error`.
+- `BackgroundToPanel` sends snapshots and `StateDelta` messages. Both carry `captureError` so a successful attachment clears the error in every panel.
 
-`src/shared/redaction.ts` redacts sensitive headers, query strings, secret-like object keys, and text/JSON raw frames before storage and export.
+`src/shared/redaction.ts` redacts sensitive headers, query strings and secret-like object keys. The store rebuilds SSE data frames from redacted events and sanitizes previously saved frames when restoring a session.
 
 ## Build and load
 
@@ -135,7 +135,7 @@ npm run build
 
 Requires Node.js 20.19+ and Chrome 125+. Load `dist/` in Chrome via `chrome://extensions` → Developer mode → Load unpacked. Open DevTools on a target page and select the **AG-UI** panel, or right-click an HTTP/HTTPS page and choose **Open AG-UI Inspector**. Reload the extension after rebuilding an existing unpacked installation. The tracked `dist/` bundle includes both entry points.
 
-The manifest requests `debugger`, `storage`, `tabs`, `contextMenus`, and `sidePanel` permissions, with `<all_urls>` host permissions.
+The manifest requests `debugger`, `storage`, `tabs`, `contextMenus`, and `sidePanel` without host permissions. The side panel and the debugger attachment share the HTTP(S) check in `src/shared/inspectablePage.ts`. The service worker detaches when the last inspector port for the tab disconnects.
 
 ## Limits
 
@@ -143,7 +143,7 @@ The manifest requests `debugger`, `storage`, `tabs`, `contextMenus`, and `sidePa
 - HTTP + SSE is implemented. Protobuf is reported as unsupported; WebSocket/custom transports are not decoded.
 - Validation is a practical structural/stateful subset, not full generated JSON Schema validation.
 - Vitest covers SSE framing, AG-UI validation, redaction, run assembly, session persistence, mock codegen, execution tree, state timeline, transcript projections, and trace import.
-- `sidePanel.test.ts` mocks Chrome APIs to cover fixed DevTools targets, window-scoped active tabs, restricted pages, query errors, stale replies, context-menu opening during the click gesture, replacement tabs, and listener cleanup. The suite currently has 64 tests across 11 files. Live Chrome/CDP integration and React interaction are not automated.
+- `sidePanel.test.ts` mocks Chrome APIs to cover fixed DevTools targets, window-scoped active tabs, restricted pages, debugger retries, query errors, stale replies, context-menu opening during the click gesture, replacement tabs, and listener cleanup. Live Chrome/CDP integration and React interaction are outside the Vitest suite.
 - `chrome.debugger` requires the permission and shows Chrome's debugging infobar.
 
 ## Extension points

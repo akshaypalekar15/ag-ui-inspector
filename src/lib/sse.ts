@@ -28,8 +28,9 @@ export function parseAgUiFrame(frame: SseFrame): SseParseResult {
     result.events.push(parsed as AgUiEvent);
     result.frames.push(frame);
     result.decoded.push({ event: parsed as AgUiEvent, frame });
-  } catch (error) {
-    result.errors.push(`Invalid JSON in SSE frame: ${String(error)}`);
+  } catch {
+    // Parser errors may include a fragment of the unredacted payload.
+    result.errors.push("Invalid JSON in SSE frame");
   }
 
   return result;

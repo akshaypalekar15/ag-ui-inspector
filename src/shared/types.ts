@@ -91,5 +91,4 @@ export type PanelToBackground =
 
 export type BackgroundToPanel =
   | { type: "state"; state: InspectorState }
-  | StateDelta
-  | { type: "error"; message: string };
+  | StateDelta;
